@@ -311,7 +311,7 @@ export function BoardView(props: Props) {
         <div class="st-row-wrap">
           <span class="st-card-title">
             {teamOverview
-              ? '全队 4 人阵容总览'
+              ? '全队阵容总览'
               : isBossStage
                 ? `Boss 战场${terrainBundle ? ` · ${terrainBundle.no.toUpperCase()}` : ''}`
                 : `布阵棋盘${terrainBundle ? ` · ${terrainBundle.no.toUpperCase()}` : ''}`}
@@ -346,13 +346,13 @@ export function BoardView(props: Props) {
               {useFullBoss ? '本方' : '全图'}
             </button>
           )}
-          <button
+          {(players.length > 1 || teamOverview) && <button
             class={`st-btn sm ${teamOverview ? 'active' : ''}`}
             onClick={onToggleTeamOverview}
             disabled={players.length === 0}
           >
-            👥 4人队伍
-          </button>
+            {teamOverview ? '返回单人' : `全队 · ${players.length} 人`}
+          </button>}
         </div>
       </div>
 

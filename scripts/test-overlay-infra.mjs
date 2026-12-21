@@ -11,10 +11,11 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
 
 const require = createRequire(import.meta.url);
-const root = path.resolve(path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1')), '..');
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
 const { isFullscreenClient, computeRailPlacement, RAIL_MIN_WIDTH } = require(path.join(root, 'dist/main/overlay-geometry.js'));
 const { OverlayController } = require(path.join(root, 'dist/main/overlay-window.js'));

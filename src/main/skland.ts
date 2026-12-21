@@ -44,9 +44,16 @@ export interface SklandBondStat {
 }
 
 export interface SklandRecordItem {
+  legacy?: boolean;
+  initiator?: string;
+  unknownResult?: boolean;
+  lineup?: Array<{name:string;av:string;elite:boolean}>;
   id: string;
   date: string;
   ts: number;
+  coinCost?: number;
+  startTs?: number;
+  endTs?: number;
   modeCode: string;
   modeLabel: string;
   difficultyLabel: string;
@@ -256,7 +263,7 @@ export function normalizeSklandSummary(args: {
       if (!id) continue;
       const active = b?.activate === true || Number(b?.activate) > 0;
       const layerNum = Number(b?.layer);
-      const layer = Number.isFinite(layerNum) && layerNum >= 0 && !NO_STACK_BONDS.has(id) ? Math.round(layerNum) : null;
+      const layer = b?.layer != null && Number.isFinite(layerNum) && layerNum >= 0 && !NO_STACK_BONDS.has(id) ? Math.round(layerNum) : null;
       const name = plainSklandText(bondsMap[id]?.name) || args.localBondNames?.get(id) || id;
       bonds.push({ id, name, layer, active });
       if (active && layer != null && layer > bestBondLayer) {
@@ -272,13 +279,17 @@ export function normalizeSklandSummary(args: {
       date,
       ts,
       modeCode,
+      startTs: formatDateCn(raw.gameStartTs).ts,
+      endTs: formatDateCn(raw.gameEndTs).ts,
+      coinCost: raw.coinCost != null && Number.isSafeInteger(Number(raw.coinCost)) && Number(raw.coinCost)>=0 ? Number(raw.coinCost) : undefined,
       modeLabel,
       difficultyLabel,
       success,
       passRound: Number.isFinite(Number(raw.passRound)) ? Number(raw.passRound) : 0,
       strategyId,
+      initiator:plainSklandText(strategies[strategyId]?.initiatorName),
       strategyName,
-      bonds: bonds.filter((b) => b.active).slice(0, 6),
+      bonds: bonds.filter((b) => b.active),
       topBondName: topBond?.name || '',
       topBondLayer: topBond?.layer ?? null,
     });
@@ -319,7 +330,7 @@ export function normalizeSklandSummary(args: {
     winRate,
     bestBondName,
     bestBondLayer,
-    recent: normalized.slice(0, 40),
+    recent: normalized,
     career,
   };
 }
@@ -378,12 +389,13 @@ export class SklandClient {
 
   getStatus(): SklandStatus {
     const auth = this.readAuth();
+    const cached = auth?.cred ? this.readCache() : null;
     return {
       configured: Boolean(auth?.cred),
       uid: auth?.uid || '',
       nickName: auth?.nickName || '',
       updatedAt: auth?.updatedAt || '',
-      cached: auth?.cred ? this.readCache() : null,
+      cached: cached && auth && cached.uid===auth.uid && Array.isArray(cached.recent) ? cached : null,
     };
   }
 
@@ -472,6 +484,7 @@ export class SklandClient {
       if (preferredUid) return { uid: preferredUid, nickName: '博士', channelMasterId: '1' };
       throw new Error('该森空岛账号下未找到绑定的明日方舟角色');
     }
+    if (preferredUid && !bindings.some(b=>String(b.uid)===preferredUid)) throw new Error('绑定列表里找不到指定 UID');
     const chosen = (preferredUid ? bindings.find((b) => String(b?.uid) === preferredUid) : null)
       || bindings.find((b) => b?.isDefault)
       || bindings[0];
@@ -546,6 +559,7 @@ export class SklandClient {
       careerRaw,
       localBondNames,
     });
+    if (this.readAuth()?.uid !== uid) throw new Error('角色已更改，请重新同步');
     this.writeCache(summary);
     return summary;
   }

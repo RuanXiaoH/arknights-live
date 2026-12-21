@@ -1,0 +1,302 @@
+import type { SklandRecordItem } from '../../../src/main/skland';
+import type { LocalHistoryMatchItem, MatchReview } from '@engine/review';
+import type { ViewState } from '@shared/types';
+import type { RecordSummary } from '../types';
+
+export type Bond = LocalHistoryMatchItem['bondDetails'][number];
+export interface Unit {
+  name: string;
+  av: string;
+  elite?: boolean;
+  gear?: string[];
+  damage?: number;
+  dps?: number;
+  combined?: number;
+  included?: boolean;
+  x?: number;
+  y?: number;
+}
+export interface Round {
+  number: number;
+  source?: MatchReview['rounds'][number];
+  hpLoss?: number | null;
+  saved?: number;
+  through?: number;
+  bonds: Bond[];
+  hp?: number | null;
+  tier?: number | null;
+  gold?: number | null;
+  leaks?: number | null;
+  cover?: number | null;
+  ms?: number;
+  state?: ViewState;
+  board: Unit[];
+  bench: Unit[];
+  notes: string[];
+  income?: number[];
+  expenses?: number[];
+}
+export interface Match {
+  id: string;
+  file?: string;
+  official?: SklandRecordItem;
+  interrupted?: boolean;
+  ts?: number;
+  durationMs?: number;
+  fileSize?: number;
+  date: string;
+  strategy: string;
+  mode: string;
+  difficulty: string;
+  result: 'win' | 'loss' | 'unknown';
+  max: number;
+  bonds: Bond[];
+  units: Unit[];
+  boss14?: number | null;
+  boss15?: number | null;
+  spent?: number;
+  refresh?: number;
+  cover?: number;
+  leaks?: number;
+  demo?: Round[];
+  unavailable?: boolean;
+}
+
+export const resultText = { win: '通关', loss: '失败', unknown: '未判定' };
+export const damageText = (n?: number | null) =>
+  n == null ? '—' : n >= 10000 ? (n / 10000).toFixed(n >= 1000000 ? 0 : 1) + '万' : n.toLocaleString();
+export const sum = (ns: number[]) => ns.reduce((a, b) => a + b, 0);
+export const rate = (rows: Match[]) => {
+  const wins = rows.filter((m) => m.result === 'win').length;
+  const losses = rows.filter((m) => m.result === 'loss').length;
+  const value = wins + losses ? wins / (wins + losses) : null;
+  return {
+    wins,
+    losses,
+    value,
+    text: value == null ? '—' : (value * 100).toFixed(1) + '%',
+    color:
+      wins + losses < 3
+        ? 'var(--muted)'
+        : (value ?? 0) >= 0.65
+          ? 'var(--accent)'
+          : (value ?? 0) >= 0.55
+            ? 'var(--win)'
+            : (value ?? 0) < 0.35
+              ? 'var(--loss)'
+              : 'var(--text)',
+  };
+};
+
+export function matchesQuery(m: Match, query: string) {
+  const q = query.trim().toLowerCase();
+  if (!q) return true;
+  return [
+    m.strategy,
+    m.official?.strategyName,
+    m.file,
+    m.mode,
+    m.difficulty,
+    m.date,
+    ...m.bonds.map((b) => b.name),
+    ...m.units.map((u) => u.name),
+  ].some((value) => value?.toLowerCase().includes(q));
+}
+
+export function localMatch(rec: RecordSummary, item?: LocalHistoryMatchItem): Match {
+  const mode = item?.modeId || '';
+  return {
+    id: rec.file,
+    file: rec.file,
+    fileSize: rec.size,
+    date: item?.date || rec.createdAt?.slice(0, 10) || '日期未知',
+    strategy: item?.openingBand || item?.strategy || rec.name,
+    mode: mode.startsWith('mode_single') ? '单人' : mode.startsWith('mode_multi') ? '联机' : '',
+    difficulty: item?.difficulty || '',
+    max: item?.maxRound ?? 0,
+    interrupted: item?.interrupted,
+    ts: item?.ts,
+    durationMs: item?.durationMs,
+    result: item?.interrupted ? 'unknown' : item?.cleared ? 'win' : item?.finalHp === 0 ? 'loss' : 'unknown',
+    bonds: [...(item?.bondDetails ?? [])].sort((a, b) => (b.stack ?? -1) - (a.stack ?? -1)),
+    leaks: item?.soloLeaks ?? item?.coopLeaks ?? undefined,
+    cover: item?.cover ?? undefined,
+    spent: item?.spent ?? undefined,
+    refresh: item?.refresh ?? undefined,
+    units: item?.lineup || [],
+    boss14: item?.boss14,
+    boss15: item?.boss15,
+    unavailable: !item,
+  };
+}
+
+// Never use peakBonds or finalBonds as a substitute for a battle-start snapshot.
+export function roundsOf(review: MatchReview): Round[] {
+  return review.rounds.map((r) => {
+    const state = r.preBattleState;
+    const unit = (u: ViewState['board'][number] | ViewState['bench'][number]) => ({
+      name: u.n,
+      av: u.av,
+      gear: u.eqn,
+      elite: !!u.star,
+    });
+    return {
+      number: r.round,
+      source: r,
+      expenses: r.finance?.complete ? r.finance.expenses : undefined,
+      income: r.finance?.complete && r.finance.incomeKnown ? r.finance.income : undefined,
+      state,
+      board: state.board.map(unit),
+      bench: state.bench.map(unit),
+      ms: r.battleStartMs ?? r.startMs,
+      gold: r.summary.goldStart,
+      hp: r.summary.settledHp,
+      hpLoss: r.summary.settledHp != null && r.summary.hpStart != null ? r.summary.hpLoss : null,
+      tier: r.summary.term,
+      ...defense(r, review.meta),
+      bonds: r.summary.activeBonds.map((b) => ({ id: b.id, name: b.name, stack: b.stackCount })),
+      notes: [
+        ...(r.changes.commandChanged ? ['策略切换 · ' + r.changes.commandChanged] : []),
+        ...r.changes.newElites.map((n) => '精锐 · ' + n),
+        ...r.changes.newEquips,
+      ],
+    };
+  });
+}
+
+export function layerValue(r: Round, name: string, peak: boolean) {
+  if (peak) return r.source?.summary.peakBonds.find((b) => b.name === name)?.stackCount ?? null;
+  if (r.state && r.state.phase !== 'battle') return null;
+  return r.bonds.find((b) => b.name === name)?.stack ?? null;
+}
+
+// Do not turn an unobserved assist phase into a zero for a teammate.
+function defense(r: MatchReview['rounds'][number], meta: MatchReview['meta']) {
+  if (r.isBoss) return {};
+  if (meta.modeId?.startsWith('mode_single')) return { leaks: r.summary.leaks };
+  const assist = r.summary.assist;
+  const seat = meta.mySeat;
+  if (seat == null || !assist || assist.status !== 'settled' || assist.pending !== 0) return {};
+  const own = assist.players.find((p) => p.seat === seat);
+  if (!own) return {};
+  const defender = assist.defenders.find((d) => d.seat === seat);
+  return { leaks: own.leaks, cover: defender?.caught ?? 0, saved: own.caught, through: own.finalLeaks };
+}
+
+export function shopGroups(shop: MatchReview['rounds'][number]['shop']) {
+  const grouped = new Map<string, (typeof shop.actions)[number] & { count: number }>();
+  for (const action of shop.actions) {
+    const key = action.kind + ':' + (action.product.chess ?? action.product.n);
+    const prev = grouped.get(key);
+    if (prev) prev.count++;
+    else grouped.set(key, { ...action, count: 1 });
+  }
+  const order = { buy: 0, pick: 1, sell: 2 };
+  return [...grouped.values()].sort((a, b) => order[a.kind] - order[b.kind]);
+}
+
+export function roundDamage(review: MatchReview, row: Round) {
+  const d = review.damage.find((x) => x.round === row.number);
+  const seat = review.meta.mySeat;
+  if (!d || seat == null || d.partial) return { units: row.board, extra: [], partial: !!d?.partial };
+  const owner = d.players.find((p) => p.seat === seat);
+  const total = owner && owner.source !== 'milestone' && owner.source !== 'pending' ? owner.damage : null;
+  const duration =
+    d.startedAt != null && d.endedAt != null && d.endedAt > d.startedAt ? (d.endedAt - d.startedAt) / 1000 : null;
+  const ops = d.operators.filter((o) => o.seat === seat);
+  const used = new Set<(typeof ops)[number]>();
+  const codes = row.state?.board.map((u) => u.c) ?? [];
+  const units = row.board.map<Unit>((unit, i) => {
+    const code = codes[i];
+    if (code == null) return unit;
+    const hit = ops.find((o) => o.chess === code);
+    if (!hit) return unit;
+    if (used.has(hit)) return { ...unit, included: true };
+    used.add(hit);
+    // The engine groups by seat and code, not by physical instance.
+    const copies = codes.filter((c) => c === code).length;
+    return {
+      ...unit,
+      damage: hit.damage,
+      combined: copies > 1 ? copies : undefined,
+      dps: duration ? Math.round(hit.damage / duration) : undefined,
+    };
+  });
+  units.sort((a, b) => (b.damage ?? -1) - (a.damage ?? -1));
+  const team =
+    review.meta.modeId?.startsWith('mode_multi') &&
+    d.players.length === 4 &&
+    d.players.every((p) => p.source === 'settlement' && p.damage != null)
+      ? sum(d.players.map((p) => p.damage!))
+      : 0;
+  return {
+    units,
+    extra: ops.filter((o) => !used.has(o)),
+    partial: false,
+    duration,
+    total,
+    share: team > 0 && total != null ? total / team : null,
+    source: owner?.source,
+  };
+}
+
+// Join only unique reciprocal matches. Never replace observed layers with settlement layers.
+export function withOfficial(local: Match[], recent: SklandRecordItem[]): Match[] {
+  const mode = (o: SklandRecordItem) =>
+    o.modeCode === 'SINGLE' ? '单人' : o.modeCode === 'MULTI' ? '联机' : o.modeLabel;
+  const matches = (m: Match, o: SklandRecordItem) => {
+    if (
+      m.unavailable ||
+      m.interrupted ||
+      !m.ts ||
+      !m.durationMs ||
+      !m.max ||
+      m.max !== o.passRound ||
+      m.mode !== mode(o)
+    )
+      return false;
+    if (m.spent != null && o.coinCost != null && m.spent !== o.coinCost) return false;
+    const start = o.startTs && Math.abs(m.ts - o.startTs) < 90000;
+    const end = o.endTs && Math.abs(m.ts + m.durationMs - o.endTs) < 90000;
+    if ((o.startTs && !start) || (o.endTs && !end)) return false;
+    const shared = o.bonds.filter((b) => m.bonds.some((x) => x.id === b.id && x.stack != null)).length;
+    return !!((start && end) || ((start || end) && shared >= 2 && m.spent != null && m.spent === o.coinCost));
+  };
+  const candidates = recent.map((o) => local.filter((m) => matches(m, o)));
+  const merged = new Map<string, SklandRecordItem>();
+  const extra = recent.flatMap((o, i): Match[] => {
+    const list = candidates[i],
+      m = list[0];
+    if (list.length === 1 && candidates.filter((l) => l.includes(m)).length === 1) {
+      merged.set(m.id, o);
+      return [];
+    }
+    return [
+      {
+        id: 'skland-' + (o.id || o.ts) + '-' + i,
+        official: o,
+        date: o.date || '日期未知',
+        strategy: o.initiator || o.strategyName,
+        mode: mode(o),
+        difficulty: o.difficultyLabel,
+        result: o.unknownResult ? 'unknown' : o.success ? 'win' : 'loss',
+        max: o.passRound,
+        units: o.lineup ?? [],
+        spent: o.coinCost,
+        bonds: o.bonds.map((b) => ({ name: b.name, id: b.id, stack: b.layer })),
+      },
+    ];
+  });
+  const joined = local.map((m): Match => {
+    const official = merged.get(m.id);
+    return official
+      ? {
+          ...m,
+          official,
+          result: official.unknownResult ? m.result : official.success ? 'win' : 'loss',
+          spent: m.spent ?? official.coinCost,
+        }
+      : m;
+  });
+  return [...joined, ...extra].sort((a, b) => b.date.localeCompare(a.date));
+}

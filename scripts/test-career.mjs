@@ -1,0 +1,93 @@
+// Run with Node 24, or Node 22 with --experimental-strip-types.
+import assert from 'node:assert/strict';
+import { examples } from '../ui/studio/career/demo.ts';
+import { withOfficial,localMatch, layerValue, matchesQuery, rate, roundsOf, damageText, roundDamage, shopGroups } from '../ui/studio/career/model.ts';
+
+assert.equal(examples.length, 20);
+assert.ok(examples.every(m => !m.file && m.demo.length && m.id.startsWith('sample-')));
+assert.equal(examples.filter(m => m.mode === '单人').length, 7);
+assert.equal(rate(examples).text, '84.2%');
+assert.deepEqual(examples.find(m => m.max === 7).demo.map(r => r.number), [1, 2, 3, 4, 5, 7]);
+assert.equal(damageText(0), '0');
+assert.equal(damageText(null), '—');
+
+const rec = {file: 'example.jsonl', name: 'example'};
+const row = localMatch(rec, {modeId: 'mode_single_19', finalHp: 4, cleared: false, openingBand: '复奏', strategy: '华法琳'});
+assert.equal(row.strategy, '复奏');
+assert.equal(row.result, 'unknown');
+assert(matchesQuery(row, 'EXAMPLE.jsonl'));
+assert(matchesQuery(row, '复奏'));
+assert(matchesQuery({...row, units:[{name:'华法琳'}]}, '华法琳'));
+assert(matchesQuery({...row, bonds:[{name:'精准'}]}, '精准'));
+assert(!matchesQuery(row, '不存在'));
+assert.equal(rate([row]).value, null);
+assert.equal(localMatch(rec, {finalHp: 0}).result, 'loss');
+assert.equal(localMatch(rec).unavailable, true);
+
+const [round] = roundsOf({
+  meta: {modeId: 'mode_single_19'},
+  rounds: [{
+    round: 15, battleStartMs: 0, startMs: 23, preBattleState: {phase:'battle', board: [], bench: []},
+    summary: {activeBonds: [{id: 'test', name: '测试', stackCount: 81}], peakBonds: [{id: 'test',name:'测试', stackCount: 92}]},
+    changes: {decisions: [], newElites: [], newEquips: []},
+  }],
+});
+assert.equal(round.bonds[0].stack, 81);
+assert.equal(round.ms, 0);
+assert.equal(layerValue(round,'测试',false),81);
+assert.equal(layerValue(round,'测试',true),92);
+assert.equal(layerValue({...round,state:{phase:'prep'}},'测试',false),null);
+console.log('PASS career preview isolation, incomplete matches, missing rounds, start vs peak and replay time');
+
+
+const round8 = {
+  round: 8, isBoss: false, preBattleState: { board: [], bench: [] },
+  summary: { activeBonds: [], hpStart: 16, hpEnd: 16, hpLoss: 5, settledHp: 11, leaks: 5 },
+  changes: { decisions: [], newElites: [], newEquips: [] },
+};
+const solo = { meta: {modeId: 'mode_single_19', mySeat: 1}, rounds: [round8] };
+assert.deepEqual([roundsOf(solo)[0].hp, roundsOf(solo)[0].hpLoss], [11,5]);
+const coop = { ...solo, meta: {modeId: 'mode_multi_normal', mySeat: 1} };
+assert.equal(roundsOf(coop)[0].leaks, undefined);
+round8.summary.assist = {status: 'settled', pending:0, players:[{seat:1, leaks:5, caught:3, finalLeaks:2}], defenders:[{seat:2,caught:3}]};
+const assisted = roundsOf(coop)[0];
+assert.deepEqual([assisted.leaks, assisted.cover, assisted.saved, assisted.through], [5,0,3,2]);
+round8.summary.assist.status = 'partial';
+assert.equal(roundsOf(coop)[0].cover, undefined);
+assert.deepEqual(shopGroups({actions:['sell','buy','pick','buy'].map(kind => ({kind,product:{chess:62}}))})
+  .map(g => [g.kind,g.count]), [['buy',2],['pick',1],['sell',1]]);
+
+const boss = {number: 15, state: {board:[{c:115},{c:115},{c:101}]}, board:[{},{},{}]};
+const dmg = {
+  round:15, partial:false, startedAt:100, endedAt:2100,
+  players:[{seat:1,source:'reported',damage:210}],
+  operators:[{seat:1,chess:115,damage:200},{seat:2,chess:115,damage:400},{seat:1,chess:null,damage:10}],
+};
+const analyze = () => roundDamage({...solo,damage:[dmg]},boss);
+assert.equal(analyze().units[0].combined,2);
+assert.equal(analyze().units[0].dps,100);
+assert.equal(analyze().units.reduce((sum,u)=>sum+(u.damage??0),0),200);
+assert.equal(analyze().extra[0].damage,10);
+dmg.endedAt=null;
+assert.equal(analyze().units[0].dps,undefined);
+dmg.players[0].source='milestone';
+assert.equal(analyze().total,null);
+dmg.partial=true;
+assert.equal(analyze().units[0].damage,undefined);
+console.log('PASS settled HP, assistance scope, shop grouping and per-seat boss damage');
+
+const paired = {...row,mode:'单人',ts:1_000_000,durationMs:120000,spent:416,max:15,
+  bonds:[{id:'a',name:'精准',stack:968},{id:'b',name:'远见',stack:826}]};
+const result={id:'test',passRound:15,startTs:1_000_100,endTs:1_120_500,modeCode:'SINGLE',
+  success:true,coinCost:416,bonds:[{id:'a',name:'精准',layer:999},{id:'b',name:'远见',layer:826}]};
+const merged=withOfficial([paired],[result]);
+assert.equal(merged.length,1);
+assert.equal(merged[0].bonds[0].stack,968);
+assert.equal(merged[0].official.bonds[0].layer,999);
+assert.equal(withOfficial([paired],[{...result,coinCost:450}]).length,2);
+assert.equal(withOfficial([paired],[{...result,startTs:0,endTs:0}]).length,2);
+assert.equal(withOfficial([paired,{...paired,id:'second'}],[result]).length,3);
+assert.equal(withOfficial([paired],[result,{...result,id:'second'}]).length,3);
+assert.equal(withOfficial([],[result])[0].file,undefined);
+assert.equal(localMatch(rec,{interrupted:true,cleared:true}).result,'unknown');
+console.log('PASS source pairing, conflicting costs, ambiguous matches, interruptions and settlement isolation');
