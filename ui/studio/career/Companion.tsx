@@ -409,14 +409,14 @@ export function Companion(props: CompanionProps) {
                 change={(hideOnStart) => update({ hideOnStart })}
               />
             </Row>
-            <Row title="对局保存后" hint="正在回看、编辑攻略或已开新局时保留当前页面">
+            <Row title="一局结束后" hint="窗口在托盘里也会弹出；正在回放、编辑攻略或已开新局时不打断">
               <select
                 class="st-select"
                 value={prefs.afterMatch}
                 onChange={(e) => update({ afterMatch: e.currentTarget.value as StudioPrefs['afterMatch'] })}
               >
                 <option value="notice">在主界面提示</option>
-                <option value="open">自动打开新复盘</option>
+                <option value="open">自动弹出窗口并跳到这一局</option>
                 <option value="quiet">仅刷新列表</option>
               </select>
             </Row>

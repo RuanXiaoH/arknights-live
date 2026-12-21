@@ -60,6 +60,10 @@ export interface Match {
   leaks?: number;
   demo?: Round[];
   unavailable?: boolean;
+  /** 商店出现回合数与买入次数（本地记录） */
+  grabs?: Array<{ name: string; av: string; seen: number; grabbed: number }>;
+  bossKilled?: boolean;
+  secretKilled?: boolean;
 }
 
 export const resultText = { win: '通关', loss: '失败', unknown: '未判定' };
@@ -126,6 +130,7 @@ export function localMatch(rec: RecordSummary, item?: LocalHistoryMatchItem): Ma
     units: item?.lineup || [],
     boss14: item?.boss14,
     boss15: item?.boss15,
+    grabs: item?.grabs,
     unavailable: !item,
   };
 }
@@ -146,7 +151,7 @@ export function roundsOf(review: MatchReview): Round[] {
       expenses: r.finance?.complete ? r.finance.expenses : undefined,
       income: r.finance?.complete && r.finance.incomeKnown ? r.finance.income : undefined,
       state,
-      board: state.board.map(unit),
+      board: state.board.map((u) => ({ ...unit(u), x: u.x, y: u.y })),
       bench: state.bench.map(unit),
       ms: r.battleStartMs ?? r.startMs,
       gold: r.summary.goldStart,
@@ -284,6 +289,8 @@ export function withOfficial(local: Match[], recent: SklandRecordItem[]): Match[
         units: o.lineup ?? [],
         spent: o.coinCost,
         bonds: o.bonds.map((b) => ({ name: b.name, id: b.id, stack: b.layer })),
+        bossKilled: o.bossKilled,
+        secretKilled: o.secretKilled,
       },
     ];
   });
@@ -295,6 +302,8 @@ export function withOfficial(local: Match[], recent: SklandRecordItem[]): Match[
           official,
           result: official.unknownResult ? m.result : official.success ? 'win' : 'loss',
           spent: m.spent ?? official.coinCost,
+          bossKilled: official.bossKilled,
+          secretKilled: official.secretKilled,
         }
       : m;
   });

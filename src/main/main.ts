@@ -1008,16 +1008,16 @@ app.whenReady().then(() => {
     if (!win.isVisible() || win.isMinimized()) showMainWindow();
     return true;
   });
+  // 生涯数据库须在统计线程首次扫描前打开：首次启动时由它接管旧的 JSON 缓存。
+  let careerStore: import('./career-db').CareerStore | undefined;
+  try {
+    const { CareerStore } = require('./career-db') as typeof import('./career-db');
+    careerStore = new CareerStore(app.getPath('userData'), { migrateFiles: true });
+    app.on('will-quit', () => careerStore?.close());
+  } catch (err) {
+    appLogger.error('career', 'career.db unavailable', { message: String(err) });
+  }
   ipcMain.handle('records:list', () => listCareerRecords(appPaths.recordsDir));
-  ipcMain.handle('career:legacy', async () => {
-    const result = await dialog.showOpenDialog({
-      title: '只读打开旧版卫戍协议复盘数据库',
-      properties: ['openFile'], filters: [{ name: 'SQLite', extensions: ['db', 'sqlite', 'sqlite3'] }],
-    });
-    if (result.canceled || !result.filePaths.length) return null;
-    const { readLegacy } = require('./legacy') as typeof import('./legacy');
-    return readLegacy(result.filePaths[0], chess);
-  });
   ipcMain.handle('career:index', (_e, reset?: boolean) =>
     careerIndex.scan(appPaths.recordsDir, appPaths.appRoot, app.getPath('userData'),
       (rows, done) => sendStudio('career:progress', { rows, done }), reset === true));
@@ -1077,7 +1077,7 @@ app.whenReady().then(() => {
     });
     if (buildFeatures.devFeatures) {
       const { SklandClient: SklandClientCtor } = require('./skland') as typeof import('./skland');
-      const sklandClient: SklandClient = new SklandClientCtor(app.getPath('userData'));
+      const sklandClient: SklandClient = new SklandClientCtor(app.getPath('userData'), careerStore);
       ipcMain.handle('review:history-stats', (_e, file?: string) => {
         const target = typeof file === 'string' && file ? file : replay.loaded?.file;
         if (!target || !fs.existsSync(target)) throw new Error('找不到指定的对局记录');

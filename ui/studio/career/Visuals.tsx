@@ -6,10 +6,10 @@ import bands from './bands.json';
 
 const base = window.api?.assetsBase;
 export const bondUrl = (id: string) => base + '/covenant-icons/' + encodeURIComponent(id) + '.png';
-export function Icon({ name, src, size }: { name: string; src?: string; size: number }) {
+export function Icon({ name, src, size, cls = '' }: { name: string; src?: string; size: number; cls?: string }) {
   const [bad, setBad] = useState('');
   return (
-    <span class="gi" style={{ '--gi-size': size + 'px' }} title={name}>
+    <span class={'gi' + (cls ? ' ' + cls : '')} style={{ '--gi-size': size + 'px' }} title={name}>
       {src && src !== bad ? (
         <img class="gi-img" src={src} alt={name} onError={() => setBad(src)} />
       ) : (
@@ -20,36 +20,90 @@ export function Icon({ name, src, size }: { name: string; src?: string; size: nu
 }
 export function Strategy({ name, size = 36 }: { name: string; size?: number }) {
   const id = (bands as Record<string, string>)[name];
+  const src = id ? new URL(`./bands/${id}.webp`, import.meta.url).href : undefined;
+  const [bad, setBad] = useState('');
   return (
-    <Icon name={name} size={size} src={id ? new URL(`./bands/${id}.webp`, import.meta.url).href : undefined} />
-  );
-}
-export function BondIcon({ bond, size = 22 }: { bond: Bond; size?: number }) {
-  return (
-    <span class="gi-bond" style={{ '--gi-size': size + 'px' }}>
-      <Icon name={bond.name} size={size} src={bondUrl(bond.id)} />
-      <b class="gi-stack">{bond.stack ?? ''}</b>
+    <span class="gi gi-strategy" style={{ '--gi-size': size + 'px' }} title={name}>
+      <span class="gi-strategy-main">
+        {src && src !== bad ? (
+          <img class="gi-img" src={src} alt={name} onError={() => setBad(src)} />
+        ) : (
+          <span class="gi-fallback">{name.slice(0, 1)}</span>
+        )}
+      </span>
     </span>
   );
 }
+export function BondIcon({ bond, size = 22, stack = true, active = true }: { bond: Bond; size?: number; stack?: boolean; active?: boolean }) {
+  const [bad, setBad] = useState('');
+  const src = bondUrl(bond.id);
+  const shown = stack && bond.stack != null && bond.stack > 0;
+  return (
+    <span
+      class={'gi gi-bond' + (active ? '' : ' is-inactive') + (shown ? ' has-stack' : '')}
+      style={{ '--gi-size': size + 'px' }}
+      title={bond.name}
+    >
+      <span class="gi-bond-media">
+        {src !== bad ? (
+          <img class="gi-img" src={src} alt={bond.name} onError={() => setBad(src)} />
+        ) : (
+          <span class="gi-fallback">{bond.name.slice(0, 1)}</span>
+        )}
+      </span>
+      {shown && <span class="gi-stack num">{bond.stack}</span>}
+    </span>
+  );
+}
+/** Same short form as stronghold_stats shortNumber: 万 / 亿 in a smaller unit. */
+export function Short({ v }: { v?: number | null }) {
+  if (v == null) return <>—</>;
+  if (v >= 1e8)
+    return (
+      <>
+        {(v / 1e8).toFixed(2)}
+        <small>亿</small>
+      </>
+    );
+  if (v >= 1e4)
+    return (
+      <>
+        {(v / 1e4).toFixed(v >= 1e6 ? 0 : 1)}
+        <small>万</small>
+      </>
+    );
+  return <>{Math.round(v).toLocaleString()}</>;
+}
 export function Piece({ unit: u, top = 0, size = 52 }: { unit: Unit; top?: number; size?: number }) {
   return (
-    <div class={'squad-unit ' + (u.elite ? 'is-upgraded ' : '') + (top ? 'has-dmg' : '')}>
-      <Icon size={size} name={u.name} src={base + '/operator-avatars/' + encodeURIComponent(u.av) + '.png'} />
+    <div
+      class={'squad-unit' + (u.elite ? ' is-upgraded' : '') + (top ? ' has-dmg' : '')}
+      title={
+        u.name +
+        (u.elite ? ' · 精锐' : '') +
+        (u.gear?.length ? '\n装备：' + u.gear.join(' / ') : '') +
+        (u.damage != null ? '\nBoss 伤害：' + Math.round(u.damage).toLocaleString() : '') +
+        (u.dps != null ? '\nDPS：' + u.dps.toLocaleString() : '')
+      }
+    >
+      <Icon size={size} name={u.name} src={base + '/operator-avatars/' + encodeURIComponent(u.av) + '.png'} cls="gi-char" />
       <div class="squad-unit-name">{u.name}</div>
       <div class="squad-equips">
-        {u.gear?.map((g) => (
-          <Icon size={18} name={g} src={base + '/equipment-icons/' + encodeURIComponent(g) + '.png'} />
+        {u.gear?.slice(0, 3).map((g) => (
+          <Icon
+            size={18}
+            name={g}
+            src={base + '/equipment-icons/' + encodeURIComponent(g.replace(/^精锐/, '')) + '.png'}
+            cls={'gi-item' + (/^精锐/.test(g) ? ' is-elite' : '')}
+          />
         ))}
       </div>
       {top > 0 && (
-        <div class={'squad-dmg ' + (u.damage === top ? 'is-top' : '')}>
+        <div class={'squad-dmg' + (u.damage === top ? ' is-top' : '')}>
           <div class="squad-dmg-bar">
-            <i style={{ width: ((u.damage ?? 0) / top) * 100 + '%' }} />
+            <i style={{ width: (((u.damage ?? 0) / top) * 100).toFixed(1) + '%' }} />
           </div>
-          <div class="squad-dmg-val" title={u.damage?.toLocaleString()}>
-            {u.included ? <small>已合计</small> : damageText(u.damage)}
-          </div>
+          <div class="squad-dmg-val">{u.included ? <small>已合计</small> : u.damage != null ? <Short v={u.damage} /> : '—'}</div>
           {u.dps != null && <div class="squad-dmg-dps">DPS {u.dps.toLocaleString()}</div>}
           {u.combined && <span class="dmg-group">{u.combined} 名合计</span>}
         </div>
@@ -58,11 +112,33 @@ export function Piece({ unit: u, top = 0, size = 52 }: { unit: Unit; top?: numbe
   );
 }
 
-type PlotProps = { className?: string; option: EChartsCoreOption; pick?: (index: number) => void; count?: number };
-export function Plot({ className = 'chart-box', option, pick, count = 0 }: PlotProps) {
+type PlotProps = {
+  className?: string;
+  option: EChartsCoreOption;
+  pick?: (index: number) => void;
+  count?: number;
+  highlight?: string;
+  onHover?: (name: string) => void;
+  setup?: (chart: ReturnType<typeof import('./charts').init>) => void;
+};
+export function Plot({ className = 'chart-box', option, pick, count = 0, highlight, onHover, setup }: PlotProps) {
   const host = useRef<HTMLDivElement>(null);
   const handler = useRef(pick);
   handler.current = pick;
+  const hoverRef = useRef(onHover);
+  hoverRef.current = onHover;
+  const chartRef = useRef<ReturnType<typeof import('./charts').init> | undefined>(undefined);
+  const lit = useRef('');
+  useEffect(() => {
+    const chart = chartRef.current;
+    if (!chart || lit.current === (highlight ?? '')) return;
+    if (lit.current) chart.dispatchAction({ type: 'downplay', seriesIndex: 0, name: lit.current });
+    lit.current = highlight ?? '';
+    if (lit.current) {
+      chart.dispatchAction({ type: 'highlight', seriesIndex: 0, name: lit.current });
+      chart.dispatchAction({ type: 'showTip', seriesIndex: 0, name: lit.current });
+    } else chart.dispatchAction({ type: 'hideTip' });
+  }, [highlight]);
   useEffect(() => {
     let closed = false;
     const node = host.current!;
@@ -76,11 +152,16 @@ export function Plot({ className = 'chart-box', option, pick, count = 0 }: PlotP
       const { init } = await import('./charts');
       if (closed || chart || !node.clientWidth || !node.clientHeight) return;
       chart = init(node);
+      chartRef.current = chart;
+      lit.current = '';
       chart.setOption({
         animation: false,
         textStyle: { fontFamily: 'Bahnschrift, Microsoft YaHei UI' },
         ...option,
       });
+      chart.on('mouseover', (p: { name?: string }) => hoverRef.current?.(p.name ?? ''));
+      chart.on('mouseout', () => hoverRef.current?.(''));
+      setup?.(chart);
       if (count)
         chart.getZr().on('click', (event) => {
           const xy = [event.offsetX, event.offsetY];
@@ -94,6 +175,7 @@ export function Plot({ className = 'chart-box', option, pick, count = 0 }: PlotP
       closed = true;
       observer.disconnect();
       chart?.dispose();
+      chartRef.current = undefined;
     };
   }, [option, count]);
   return <div ref={host} class={className} />;
@@ -139,89 +221,93 @@ export const growth = {
   },
 };
 
-function Ring({ title, labels, values }: { title: string; labels: string[]; values: number[] }) {
-  const colors = ['#3a9be6', '#2ec5d3', '#a98bf5', '#ffcc00', '#4fd18b', '#686e78'];
-  const total = sum(values);
+type Slice = { name: string; value: number; color: string };
+function Ring({ title, slices, empty }: { title: string; slices: Slice[]; empty: boolean }) {
+  const shown = slices.filter((s) => s.value > 0).sort((a, b) => b.value - a.value);
+  const total = sum(shown.map((s) => s.value));
+  const [hover, setHover] = useState('');
   return (
     <div class="finance-box">
       <div class="finance-ring">
         <Plot
           option={{
-            tooltip: { ...tooltip, trigger: 'item' },
-            color: colors,
+            tooltip: { ...tooltip, trigger: 'item', formatter: '{b}　{c} G' },
             series: [
               {
                 type: 'pie',
-                radius: ['67%', '86%'],
+                radius: ['66%', '88%'],
                 label: { show: false },
-                data: labels.map((name, i) => ({ name, value: values[i] })),
+                stillShowZeroSum: false,
+                emphasis: { scale: true, scaleSize: 6 },
+                emptyCircleStyle: { color: 'rgba(255,255,255,0.07)' },
+                itemStyle: { borderColor: '#131518', borderWidth: 2 },
+                data: shown.map((s) => ({ name: s.name, value: s.value, itemStyle: { color: s.color } })),
               },
             ],
           }}
+          highlight={hover}
+          onHover={setHover}
         />
         <div class="finance-center">
           {title}
-          <strong>{total}G</strong>
+          <strong>{empty ? '暂无数据' : total + ' G'}</strong>
         </div>
       </div>
-      <div class="finance-key">
-        {labels.map((name, i) => (
-          <div>
-            <i style={{ background: colors[i] }} />
-            {name}
-            <b>{values[i]}G</b>
-            <span>{total ? Math.round((values[i] / total) * 100) : 0}%</span>
+      <div class="finance-key" onMouseLeave={() => setHover('')}>
+        {shown.map((s) => (
+          <div data-name={s.name} class={hover === s.name ? 'active' : ''} onMouseEnter={() => setHover(s.name)}>
+            <i style={{ background: s.color }} />
+            {s.name}
+            <b>{s.value} G</b>
+            <span>{((100 * s.value) / total).toFixed(1)}%</span>
           </div>
         ))}
       </div>
     </div>
   );
 }
+const incomeCats: Array<[string, string]> = [
+  ['基础发放', '#3a9be6'],
+  ['远见', '#a98bf5'],
+  ['装备', '#2ec5d3'],
+  ['出售收入', '#ffcc00'],
+  ['悬赏收入', '#ff7a45'],
+  ['其他', '#a9aeb5'],
+];
+const costCats: Array<[string, string]> = [
+  ['干员', '#3a9be6'],
+  ['装备', '#2ec5d3'],
+  ['刷新', '#a98bf5'],
+  ['升本', '#ffcc00'],
+];
 export function Finance({ rows, number, select }: { rows: Round[]; number: number; select: (n: number) => void }) {
   const list = number ? rows.filter((r) => r.number === number) : rows;
   const covered = list.filter((r) => r.expenses);
-  const missing = number ? list.length - covered.length : (rows.at(-1)?.number ?? 0) - covered.length;
-  const unspent = sum(covered.map((r) => r.source?.finance?.closing ?? 0));
-  const paid = sum(covered.map((r) => r.source?.finance?.paid ?? 0));
-  const free = sum(covered.map((r) => r.source?.finance?.free ?? 0));
-  const totals = (key: 'income' | 'expenses', length: number) =>
-    Array.from({ length }, (_, i) => sum(covered.map((r) => r[key]?.[i] ?? 0)));
+  const withIncome = covered.filter((r) => r.income);
+  const totals = (key: 'income' | 'expenses', from: Round[], cats: Array<[string, string]>) =>
+    cats.map(([name, color], i) => ({ name, color, value: sum(from.map((r) => r[key]?.[i] ?? 0)) }));
+  const missing = list.filter((r) => !r.expenses || !r.income);
   return (
     <div class="card finance-card">
       <div class="card-head">
         <h3>资金收支</h3>
-        <select class="gf-select" value={number} onChange={(e) => select(+e.currentTarget.value)}>
+        <select
+          class="gf-select"
+          aria-label="资金统计回合"
+          value={number}
+          onChange={(e) => select(+e.currentTarget.value)}
+        >
           <option value="0">全部回合</option>
           {rows.map((r) => (
             <option value={r.number}>第 {r.number} 回合</option>
           ))}
         </select>
       </div>
-      {!!covered.length && (
-        <div class="finance-pair">
-          {covered.every((r) => r.income) ? (
-            <Ring
-              title="收入"
-              labels={['基础', '远见', '装备', '出售', '悬赏', '其他']}
-              values={totals('income', 6)}
-            />
-          ) : (
-            <p>上回合结余缺失，无法计算收入。</p>
-          )}
-          <Ring title="支出" labels={['干员', '装备', '刷新', '升本']} values={totals('expenses', 4)} />
-        </div>
-      )}
-      {list.some((r) => r.source) && (
-        <small>
-          {missing > 0 && <span class="tag tag-warn">{missing} 回合缺少完整回执或余额，已排除</span>}
-          {covered.length > 0 && (
-            <>
-              已对账 {covered.length} 回合 · 付费刷新 {paid} 次，免费 {free} 次 ·
-              {unspent > 0 && <>开战余款合计 {unspent}G · </>}收入分类为推算，未确认的来源计入其他
-            </>
-          )}
-        </small>
-      )}
+      <div class="finance-pair">
+        <Ring title="资金获取" slices={totals('income', withIncome, incomeCats)} empty={!withIncome.length} />
+        <Ring title="资金花费" slices={totals('expenses', covered, costCats)} empty={!covered.length} />
+      </div>
+      <small>{missing.length ? missing.map((r) => 'R' + r.number).join('、') + ' 收支待核对' : ''}</small>
     </div>
   );
 }

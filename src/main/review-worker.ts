@@ -1,10 +1,10 @@
 import fs from 'node:fs';
-import path from 'node:path';
 import { parentPort, workerData } from 'node:worker_threads';
 import { loadChessData } from '../engine/chess';
 import { readRecord } from '../engine/record';
 import { buildMatchReview, summarizeLocalHistory, type MatchReview } from '../engine/review';
-import { listCareerRecords, cacheName } from './career-index';
+import { listCareerRecords } from './career-index';
+import { CareerStore } from './career-db';
 
 const { root, dir, assets, cacheDir } = workerData;
 const chess = loadChessData(root);
@@ -28,7 +28,9 @@ parentPort!.on('message', ({ id, file, kind }) => {
     if (kind === 'history') {
       let briefs = {};
       try {
-        briefs = JSON.parse(fs.readFileSync(path.join(cacheDir, cacheName), 'utf8')) || {};
+        const store = new CareerStore(cacheDir);
+        briefs = store.localIndex();
+        store.close();
       } catch {
         /* optional */
       }

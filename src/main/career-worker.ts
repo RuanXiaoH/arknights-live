@@ -1,10 +1,9 @@
-import fs from 'node:fs';
-import path from 'node:path';
 import { parentPort, workerData } from 'node:worker_threads';
 import { loadChessData } from '../engine/chess';
 import { readRecord } from '../engine/record';
 import { buildMatchReview, briefFromReview, type LocalHistoryMatchItem } from '../engine/review';
-import { cacheName, type listCareerRecords } from './career-index';
+import type { listCareerRecords } from './career-index';
+import { CareerStore, type LocalIndexEntry } from './career-db';
 
 const { files, root, cacheDir, reset } = workerData as {
   files: ReturnType<typeof listCareerRecords>;
@@ -12,16 +11,22 @@ const { files, root, cacheDir, reset } = workerData as {
   cacheDir: string;
   reset: boolean;
 };
-const cacheFile = path.join(cacheDir, cacheName);
-type Cache = Record<string, { sig: string; item: LocalHistoryMatchItem }>;
+type Cache = Record<string, LocalIndexEntry>;
+let store: CareerStore | undefined;
+try {
+  store = new CareerStore(cacheDir);
+} catch {
+  /* read-only user directory: index in memory only */
+}
 let cache: Cache = {};
-if (!reset)
+if (store && !reset)
   try {
-    cache = JSON.parse(fs.readFileSync(cacheFile, 'utf8')) || {};
+    cache = store.localIndex();
   } catch {
-    /* first launch */
+    /* rebuild */
   }
 const fresh: Cache = {};
+let pending: Array<[string, LocalIndexEntry]> = [];
 const rows: LocalHistoryMatchItem[] = [];
 const queue = files.filter(({ file, size, mtimeMs }) => {
   const hit = cache[file];
@@ -41,11 +46,10 @@ let done = rows.length;
 const send = (final = false) => parentPort!.postMessage({ rows, done, final });
 function checkpoint() {
   try {
-    fs.mkdirSync(cacheDir, { recursive: true });
-    fs.writeFileSync(cacheFile + '.tmp', JSON.stringify(fresh));
-    fs.renameSync(cacheFile + '.tmp', cacheFile);
+    store?.putLocal(pending);
+    pending = [];
   } catch {
-    /* read-only user directory: keep the in-memory result */
+    /* database busy or read-only: keep the in-memory result */
   }
 }
 if (queue.length) {
@@ -61,6 +65,7 @@ if (queue.length) {
       const item = { ...brief, sameBuild: false };
       rows.push(item);
       fresh[file] = { sig: mtimeMs + ':' + size, item };
+      pending.push([file, fresh[file]]);
     } catch {
       /* damaged files stay available in the sidebar for management */
     }
@@ -71,5 +76,14 @@ if (queue.length) {
     }
   }
 }
-if (queue.length || Object.keys(cache).length !== rows.length || reset) checkpoint();
+checkpoint();
+try {
+  if (reset) store?.clearLocal();
+  if (reset) store?.putLocal(Object.entries(fresh));
+  // 记录文件被删除或损坏后，对应摘要一并移除。
+  store?.pruneLocal(Object.keys(fresh));
+} catch {
+  /* keep the in-memory result */
+}
+store?.close();
 send(true);

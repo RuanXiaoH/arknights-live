@@ -114,4 +114,3 @@ export class ReviewReader {
   }
 }
 
-export const cacheName = 'career-summary-v2.json';

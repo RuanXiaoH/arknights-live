@@ -184,6 +184,8 @@ export interface LocalHistoryMatchItem {
   boss14: number | null;
   boss15: number | null;
   lineup: Array<{ name: string; av: string }>;
+  /** 本局商店出现过的干员（按回合计）与买入次数，供总览抓取率 */
+  grabs?: Array<{ name: string; av: string; seen: number; grabbed: number }>;
   file: string;
   name: string;
   date: string;
@@ -1503,6 +1505,29 @@ interface CachedMatchBrief {
 
 const localHistoryCache = new Map<string, CachedMatchBrief>();
 
+function grabsOf(rev: MatchReview): NonNullable<LocalHistoryMatchItem['grabs']> {
+  const stats = new Map<string, { name: string; av: string; seen: number; grabbed: number }>();
+  const entry = (p: ShopProduct) => {
+    if (p.kind !== 'char' || !p.av) return null;
+    const name = p.n.replace(/^精锐/, '');
+    let e = stats.get(p.av);
+    if (!e) stats.set(p.av, (e = { name, av: p.av, seen: 0, grabbed: 0 }));
+    return e;
+  };
+  for (const r of rev.rounds) {
+    for (const p of r.shop.seen) {
+      const e = entry(p);
+      if (e) e.seen++;
+    }
+    for (const a of r.shop.actions) {
+      if (a.kind !== 'buy') continue;
+      const e = entry(a.product);
+      if (e) e.grabbed++;
+    }
+  }
+  return [...stats.values()].filter((e) => e.seen > 0);
+}
+
 export function briefFromReview(rev: MatchReview): CachedMatchBrief['item'] {
   const activeCombat = rev.finalBonds.filter((b) => b.active && b.stack && !EXCLUDED_NAME_BONDS.has(b.id));
   const sorted = [...activeCombat].sort(
@@ -1561,6 +1586,7 @@ export function briefFromReview(rev: MatchReview): CachedMatchBrief['item'] {
     boss14: damageAt(14),
     boss15: damageAt(15),
     lineup: rev.finalState.board.map(u => ({ name: u.n, av: u.av })),
+    grabs: grabsOf(rev),
     name: rev.meta.name,
     date,
     ts,
@@ -1664,6 +1690,7 @@ export function summarizeLocalHistory(
       boss14: it.boss14,
       boss15: it.boss15,
       lineup: it.lineup,
+      grabs: it.grabs,
       name: it.name,
       date: it.date,
       ts: it.ts,

@@ -24,7 +24,6 @@ contextBridge.exposeInMainWorld('api', {
   setStudioPrefs: (patch:unknown)=>ipcRenderer.invoke('career:set-prefs',patch),
   careerFrame: (file:string,ms:number)=>ipcRenderer.invoke('career:frame',file,ms),
   showResult: (file:string)=>ipcRenderer.invoke("career:show-result",file),
-  openLegacy: () => ipcRenderer.invoke('career:legacy'),
   careerIndex: (reset=false)=>ipcRenderer.invoke('career:index',reset),
   onCareerProgress: (cb:(p:any)=>void)=>subscribe('career:progress',cb),
   assetsBase,

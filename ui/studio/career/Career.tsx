@@ -18,6 +18,15 @@ import './settings.css';
 import './studio-career.css';
 
 const tabs = ['总览', '对局', '攻略中心', '设置'] as const;
+const dayKey = (d: Date) =>
+  d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+function dateLabel(date: string) {
+  if (!date || date === '日期未知') return '未知日期';
+  const now = new Date();
+  if (date === dayKey(now)) return '今天 · ' + date.slice(5);
+  if (date === dayKey(new Date(now.getTime() - 86400000))) return '昨天 · ' + date.slice(5);
+  return date;
+}
 const blank = { mode: '', strategy: '', difficulty: '' };
 type Props = {
   active: boolean;
@@ -79,29 +88,6 @@ function useHistory(records: RecordSummary[], rescan: number) {
 export function Career({ active, saved, rescan, companion: l, records, guideRequest, onReplay }: Props) {
   const [cloud, setCloud] = useState<SklandGarrisonSummary | null>(null);
   const [scope, setScope] = useState('local');
-  const [legacy, setLegacy] = useState<import('../../../src/main/skland').SklandRecordItem[]>([]);
-  const [legacyError, setLegacyError] = useState('');
-  const old = scope === 'old' || scope === 'legacy';
-  async function attach() {
-    try {
-      const rows = await window.api!.openLegacy();
-      if (!rows) return;
-      if (!rows.length) {
-        setLegacyError('数据库里没有非演示对局。');
-        return;
-      }
-      setLegacy(rows);
-      setScope('legacy');
-      setLegacyError('');
-      setExamples(null);
-      setFilters(blank);
-      setSelected('');
-      setQuery('');
-      setPage('总览');
-    } catch {
-      setLegacyError('无法读取，请检查是否为旧版 stronghold_stats.db。');
-    }
-  }
   const initial = l.prefs.start === '攻略中心' && !window.api?.guideUrl ? '总览' : l.prefs.start;
   const [notice, setNotice] = useState('');
   const handled = useRef('');
@@ -133,13 +119,11 @@ export function Career({ active, saved, rescan, companion: l, records, guideRequ
   }, [guideRequest, showGuide]);
   const all = useMemo(() => {
     if (examples) return examples;
-    if (scope === 'old') return withOfficial([], legacy);
-    if (scope === 'legacy') return loading ? matches : withOfficial(matches, legacy);
     if (!cloud || scope === 'local') return matches;
     if (scope === 'cloud') return withOfficial([], cloud.recent);
     // Hold back unpaired summaries while their corresponding files are being indexed.
     return loading ? matches : withOfficial(matches, cloud.recent);
-  }, [examples, matches, scope, cloud, loading, legacy]);
+  }, [examples, matches, scope, cloud, loading]);
   useEffect(() => {
     if (!cloud) setScope((prev) => (prev === 'both' || prev === 'cloud' ? 'local' : prev));
   }, [cloud]);
@@ -173,7 +157,8 @@ export function Career({ active, saved, rescan, companion: l, records, guideRequ
     visit(file);
   }
   const canOpen = useRef(false);
-  canOpen.current = active && page === '总览' && !examples && !panel && l.live?.phase !== 'playing';
+  // 与原版一致：停在总览或对局页时都跳到新复盘；攻略编辑、回放、设置中不打断。
+  canOpen.current = active && (page === '总览' || page === '对局') && !examples && !panel && l.live?.phase !== 'playing';
   useEffect(() => {
     if (!saved) return;
     const rec = records.find((r) => r.file.split(/[\\/]/).pop() === saved.name);
@@ -346,7 +331,7 @@ export function Career({ active, saved, rescan, companion: l, records, guideRequ
                 </button>
                 {panel === 'filter' && (
                   <div class="gf-menu">
-                    {(cloud || legacy.length > 0) && !examples && (
+                    {cloud && !examples && (
                       <div class="gf-field">
                         <label class="gf-label">数据来源</label>
                         <select
@@ -364,12 +349,6 @@ export function Career({ active, saved, rescan, companion: l, records, guideRequ
                             <>
                               <option value="cloud">森空岛结算</option>
                               <option value="both">本地 + 森空岛</option>
-                            </>
-                          )}
-                          {legacy.length > 0 && (
-                            <>
-                              <option value="old">旧版档案</option>
-                              <option value="legacy">本地 + 旧版档案</option>
                             </>
                           )}
                         </select>
@@ -459,10 +438,12 @@ export function Career({ active, saved, rescan, companion: l, records, guideRequ
             )}
             {counted.length ? (
               <Overview
-                legacy={old && !examples}
-                cloud={!examples && !old && scope !== 'local' ? cloud : null}
-                mixed={scope === 'both' || scope === 'legacy'}
+                profile={examples ? null : (cloud?.career ?? null)}
+                season={examples ? '' : (cloud?.seasonName ?? '')}
+                localRounds={examples ? counted.length : counted.filter((m) => m.file && !m.unavailable).length}
+                mixed={scope === 'both'}
                 rows={counted}
+                current={filters.strategy}
                 open={visit}
                 filter={filter}
               />
@@ -496,7 +477,10 @@ export function Career({ active, saved, rescan, companion: l, records, guideRequ
               </div>
               <div class="list-header">
                 <span class="list-header-title">
-                  共 <b>{shown.length}</b> 局 · 胜率 <b>{wr.text}</b>
+                  共 <b>{shown.length}</b> 局 · 胜率{' '}
+                  <b style={{ color: wr.color }} title={shown.length < 3 ? '样本不足' : undefined}>
+                    {wr.value == null ? '0%' : Math.round(wr.value * 100) + '%'}
+                  </b>
                 </span>
                 <span class="count">
                   {wr.wins}胜 {wr.losses}负
@@ -507,7 +491,7 @@ export function Career({ active, saved, rescan, companion: l, records, guideRequ
                   <>
                     {shown[i - 1]?.date.slice(0, 10) !== m.date.slice(0, 10) && (
                       <div class="match-date-group">
-                        <span class="match-date-label">{m.date.slice(0, 10)}</span>
+                        <span class="match-date-label">{dateLabel(m.date.slice(0, 10))}</span>
                       </div>
                     )}
                     <button
@@ -534,7 +518,7 @@ export function Career({ active, saved, rescan, companion: l, records, guideRequ
                       }}
                     >
                       <div class="match-card-main">
-                        <Strategy name={m.strategy} />
+                        <Strategy name={m.strategy} size={36} />
                         <div class="match-card-body">
                           <div class="match-row-top">
                             <div class="match-title">{m.strategy}</div>
@@ -555,23 +539,16 @@ export function Career({ active, saved, rescan, companion: l, records, guideRequ
                       <div class="match-row-covs">
                         <div class="match-cov-icons">
                           {m.bonds.slice(0, 4).map((b) => (
-                            <BondIcon bond={b} />
+                            <BondIcon bond={b} size={22} />
                           ))}
                           {m.bonds.length > 4 && <span class="match-cov-more">+{m.bonds.length - 4}</span>}
                         </div>
-                        <span class={'tag ' + (examples ? 'tag-warn' : 'ok')}>
-                          {examples
-                            ? '演示'
-                            : m.official
-                              ? m.file
-                                ? '双来源'
-                                : m.official.legacy
-                                  ? '旧版'
-                                  : '森空岛'
-                              : m.unavailable && !loading
-                                ? '待检查'
-                                : '抓包'}
-                        </span>
+                        <div class="match-card-badges">
+                          {m.file && !examples && !m.unavailable && <span class="tag ok">抓包</span>}
+                          {m.file && m.unavailable && !loading && <span class="tag tag-warn">待检查</span>}
+                          {examples && <span class="match-demo-mini">演示</span>}
+                          {!m.file && !examples && <span class="match-summary-only">仅概要</span>}
+                        </div>
                       </div>
                     </button>
                   </>
@@ -626,38 +603,6 @@ export function Career({ active, saved, rescan, companion: l, records, guideRequ
                 </span>
               </div>
               <Companion {...l} />
-              <div class="companion account">
-                <section class="card settings-card">
-                  <div class="settings-card-head">
-                    <h2>旧版复盘档案</h2>
-                  </div>
-                  <Row
-                    title={legacy.length ? '已连接 ' + legacy.length + ' 局' : '只读打开旧版数据库'}
-                    hint="选择 stronghold_stats.db，临时合并查看结算概要与阵容。忽略演示对局，关闭程序后断开。"
-                  >
-                    <button class="btn-ghost" data-legacy onClick={attach}>
-                      选择数据库
-                    </button>
-                    {legacy.length > 0 && (
-                      <button
-                        class="btn-ghost"
-                        onClick={() => {
-                          setLegacy([]);
-                          setLegacyError('');
-                          if (old) {
-                            setScope('local');
-                            setFilters(blank);
-                            setQuery('');
-                          }
-                        }}
-                      >
-                        断开
-                      </button>
-                    )}
-                  </Row>
-                  {legacyError && <p class="st-live-msg is-err">{legacyError}</p>}
-                </section>
-              </div>
               {l.devFeatures && <Account active={active && page === '设置'} update={setCloud} />}
               {loading && (
                 <p class="index-note">

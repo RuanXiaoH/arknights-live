@@ -196,7 +196,6 @@ export interface StudioBridgeApi {
   ) => Promise<import('../../src/main/studio-prefs').StudioPrefs>;
   careerFrame: (file: string, ms: number) => Promise<import('../../src/main/video-frames').ExtractedFrameResult>;
   showResult: (file: string) => Promise<boolean>;
-  openLegacy:()=>Promise<import('../../src/main/skland').SklandRecordItem[]|null>;
   careerIndex: (reset?: boolean) => Promise<import('@engine/review').LocalHistoryMatchItem[]>;
   onCareerProgress: (
     cb: (p: { rows: import('@engine/review').LocalHistoryMatchItem[]; done: number }) => void,

@@ -44,7 +44,6 @@ export interface SklandBondStat {
 }
 
 export interface SklandRecordItem {
-  legacy?: boolean;
   initiator?: string;
   unknownResult?: boolean;
   lineup?: Array<{name:string;av:string;elite:boolean}>;
@@ -64,9 +63,18 @@ export interface SklandRecordItem {
   bonds: SklandBondStat[];
   topBondName: string;
   topBondLayer: number | null;
+  /** 常规与隐藏首领是否击杀（森空岛 acBossInfo），旧库记录为空 */
+  bossKilled?: boolean;
+  secretKilled?: boolean;
 }
 
 export interface SklandCareerSummary {
+  playerName?: string;
+  playerLevel?: number;
+  avatarUrl?: string;
+  maxMode?: string;
+  totalTrophy?: number;
+  totalBeLike?: number;
   platedCount: number;
   totalBadges: number;
   topTitles: Array<{ name: string; count: number | null }>;
@@ -85,6 +93,10 @@ export interface SklandGarrisonSummary {
   bestBondLayer: number;
   recent: SklandRecordItem[];
   career: SklandCareerSummary | null;
+  /** 本次同步从接口拿到的局数（接口上限 100）；recent 为本机累积的全部战绩 */
+  synced?: number;
+  /** 本次同步新增入库的局数 */
+  added?: number;
 }
 
 export interface SklandStatus {
@@ -208,6 +220,32 @@ function formatDateCn(tsRaw: unknown): { date: string; ts: number } {
   };
 }
 
+function decodeSklandRoot(data: any): any {
+  if (!data || typeof data !== 'object') return null;
+  if (typeof data.content === 'string' && data.content.length > 0) {
+    try {
+      return JSON.parse(Buffer.from(data.content, 'base64').toString('utf8'));
+    } catch {
+      return null;
+    }
+  }
+  return data;
+}
+
+function bossKills(info: unknown): { bossKilled?: boolean; secretKilled?: boolean } {
+  const list = Array.isArray(info) ? info : info && typeof info === 'object' ? [info] : [];
+  if (!list.length) return {};
+  const truthy = (v: unknown) => v === true || Number(v) === 1 || String(v).toLowerCase() === 'true';
+  let bossKilled = false,
+    secretKilled = false;
+  for (const e of list as any[]) {
+    if (!e || typeof e !== 'object' || !truthy(e.isKilled)) continue;
+    if (truthy(e.isHidden)) secretKilled = true;
+    else bossKilled = true;
+  }
+  return { bossKilled, secretKilled };
+}
+
 export function decodeSklandCareer(data: any): any {
   if (!data || typeof data !== 'object') return null;
   let obj = data;
@@ -292,6 +330,7 @@ export function normalizeSklandSummary(args: {
       bonds: bonds.filter((b) => b.active),
       topBondName: topBond?.name || '',
       topBondLayer: topBond?.layer ?? null,
+      ...bossKills(raw.acBossInfo),
     });
   }
 
@@ -316,7 +355,19 @@ export function normalizeSklandSummary(args: {
       .filter((t) => Boolean(t.name))
       .sort((a, b) => (b.count ?? 0) - (a.count ?? 0))
       .slice(0, 4);
-    career = { platedCount, totalBadges: badges.length, topTitles };
+    const user = decodeSklandRoot(args.careerRaw)?.gameUserInfo;
+    const num = (v: unknown) => (Number.isFinite(Number(v)) ? Number(v) : undefined);
+    career = {
+      playerName: typeof user?.name === 'string' ? user.name : undefined,
+      playerLevel: num(user?.level),
+      avatarUrl: typeof user?.avatar?.url === 'string' ? user.avatar.url : undefined,
+      maxMode: typeof decoded.mode === 'string' ? plainSklandText(decoded.mode) : undefined,
+      totalTrophy: num(decoded.totalTrophyCnt),
+      totalBeLike: num(decoded.totalBeLikeCnt),
+      platedCount,
+      totalBadges: badges.length,
+      topTitles,
+    };
   }
 
   return {
@@ -342,7 +393,10 @@ export class SklandClient {
   private tokenExpireAt = 0;
   private serverTimestamp: number | null = null;
 
-  constructor(private readonly userDataDir: string) {
+  constructor(
+    private readonly userDataDir: string,
+    private readonly store?: import('./career-db').CareerStore,
+  ) {
     this.authPath = path.join(userDataDir, 'skland-auth.json');
     this.cachePath = path.join(userDataDir, 'skland-garrison-cache.json');
   }
@@ -369,7 +423,14 @@ export class SklandClient {
     fs.writeFileSync(this.authPath, JSON.stringify(rec, null, 2) + '\n', 'utf8');
   }
 
-  private readCache(): SklandGarrisonSummary | null {
+  private readCache(uid: string): SklandGarrisonSummary | null {
+    if (this.store) {
+      try {
+        return this.store.sklandHistory(uid);
+      } catch {
+        return null;
+      }
+    }
     try {
       if (!fs.existsSync(this.cachePath)) return null;
       return JSON.parse(fs.readFileSync(this.cachePath, 'utf8')) as SklandGarrisonSummary;
@@ -378,18 +439,30 @@ export class SklandClient {
     }
   }
 
-  private writeCache(summary: SklandGarrisonSummary): void {
+  private writeCache(summary: SklandGarrisonSummary): SklandGarrisonSummary {
+    if (this.store) {
+      // 入库失败时仍返回本次结果，不影响当次展示。
+      try {
+        const added = this.store.saveSkland(summary);
+        const all = this.store.sklandHistory(summary.uid, summary.seasonId);
+        if (all) return { ...all, synced: summary.recent.length, added };
+      } catch {
+        /* fall through */
+      }
+      return { ...summary, synced: summary.recent.length };
+    }
     try {
       fs.mkdirSync(this.userDataDir, { recursive: true });
       fs.writeFileSync(this.cachePath, JSON.stringify(summary, null, 2) + '\n', 'utf8');
     } catch {
       /* ignore cache write failure */
     }
+    return summary;
   }
 
   getStatus(): SklandStatus {
     const auth = this.readAuth();
-    const cached = auth?.cred ? this.readCache() : null;
+    const cached = auth?.cred && auth.uid ? this.readCache(auth.uid) : null;
     return {
       configured: Boolean(auth?.cred),
       uid: auth?.uid || '',
@@ -403,6 +476,7 @@ export class SklandClient {
     this.token = '';
     this.tokenExpireAt = 0;
     try { if (fs.existsSync(this.authPath)) fs.unlinkSync(this.authPath); } catch { /* ignore */ }
+    // 已入库的历史战绩保留：接口只回溯最近 100 局，删掉就再也找不回来。重新绑定同一角色后照常显示。
     try { if (fs.existsSync(this.cachePath)) fs.unlinkSync(this.cachePath); } catch { /* ignore */ }
     return this.getStatus();
   }
@@ -560,7 +634,6 @@ export class SklandClient {
       localBondNames,
     });
     if (this.readAuth()?.uid !== uid) throw new Error('角色已更改，请重新同步');
-    this.writeCache(summary);
-    return summary;
+    return this.writeCache(summary);
   }
 }

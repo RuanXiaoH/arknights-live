@@ -45,7 +45,7 @@ export function Account({
     };
   }, [active]);
   async function run(action: 'save' | 'fetch' | 'clear') {
-    if (busy || (action === 'clear' && !confirm('清除本机森空岛凭证和战绩缓存？本地录像不会受影响。'))) return;
+    if (busy || (action === 'clear' && !confirm('清除本机森空岛凭证？已同步的历史战绩会保留在本机，重新绑定同一角色后继续显示。'))) return;
     setBusy(true);
     setMessage('');
     try {
@@ -57,7 +57,11 @@ export function Account({
       } else if (action === 'fetch') {
         const data = await api.sklandFetch(season.trim());
         apply({ ...status!, cached: data });
-        setMessage('已同步 ' + data.recent.length + ' 局。');
+        setMessage(
+          data.synced == null
+            ? '已同步 ' + data.recent.length + ' 局。'
+            : '本次同步 ' + data.synced + ' 局，新增 ' + (data.added ?? 0) + ' 局，本机累计 ' + data.recent.length + ' 局。',
+        );
       } else {
         apply(await api.sklandClearAuth());
         setCred('');
@@ -100,8 +104,12 @@ export function Account({
           title="同步战绩"
           hint={
             status?.cached
-              ? status.cached.seasonName + ' · ' + new Date(status.cached.fetchedAt).toLocaleString()
-              : '只在手动同步时获取战绩。同步后可在全局筛选中选择数据来源。'
+              ? status.cached.seasonName +
+                ' · 本机累计 ' +
+                status.cached.recent.length +
+                ' 局 · ' +
+                new Date(status.cached.fetchedAt).toLocaleString()
+              : '只在手动同步时获取战绩。森空岛每次最多返回最近 100 局，同步过的对局会一直保存在本机。'
           }
         >
           <input
