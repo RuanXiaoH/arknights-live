@@ -10,6 +10,9 @@ const path=require('node:path'),fs=require('node:fs');
 const root=path.resolve(__dirname,'..'), chess=loadChessData(root);
 assert.deepEqual(normalizeStudioPrefs({scale:0,close:'bad',start:'bad',autoStart:'x'}),studioDefaults);
 assert.equal(normalizeStudioPrefs({autoStart:true}).autoStart,true);
+assert.equal(studioDefaults.sklandAutoSync,false);
+assert.equal(normalizeStudioPrefs({sklandAutoSync:'x'}).sklandAutoSync,false);
+assert.equal(normalizeStudioPrefs({sklandAutoSync:true}).sklandAutoSync,true);
 function income(n,opening,strategy,prev){
  const ledger=new FinanceLedger(chess,1);
  function add(i,opening,closing){

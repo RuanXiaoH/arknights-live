@@ -462,7 +462,7 @@
   width: min(566px, 54vw);
   padding: 8px 10px;
   border-radius: 7px;
-  background: rgba(11, 16, 24, 0.96);
+  background: rgba(11, 16, 24, var(--ov-panel-alpha, 0.96));
   backdrop-filter: blur(12px);
   border: 1px solid rgba(56, 189, 248, 0.55);
   box-shadow: 0 12px 30px rgba(0, 0, 0, 0.72);

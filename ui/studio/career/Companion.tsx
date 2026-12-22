@@ -58,7 +58,7 @@ export function Row({ title, hint, children }: { title: string; hint?: string; c
   );
 }
 
-function Toggle({
+export function Toggle({
   label,
   checked,
   change,
@@ -140,6 +140,7 @@ export function Companion(props: CompanionProps) {
   const overlayRunning = Boolean(overlayStatus && overlayStatus.mode !== 'idle');
   const overlayAttached = Boolean(overlayStatus?.attached);
   const activeCompanion = listening || overlayRunning;
+  const panelOpacity = overlayPrefs?.panelOpacity ?? null;
 
   const isLiveError = live?.phase === 'error';
   const isLiveWaitingAuth =
@@ -404,16 +405,21 @@ export function Companion(props: CompanionProps) {
                 change={(railEnabled) => onOverlayPrefsPatch({ railEnabled })}
               />
             </Row>
-            <Row title="悬浮窗透明度">
-              <span class="num">{Math.round((overlayPrefs?.opacity ?? 1) * 100)}%</span>
+            <Row title="悬浮窗不透明度" hint="100% 完全不透明，0% 只留文字、图标和边框。默认由各面板自行决定">
+              {panelOpacity != null && (
+                <button class="btn-ghost" onClick={() => onOverlayPrefsPatch({ panelOpacity: null })}>
+                  恢复默认
+                </button>
+              )}
+              <span class="num opacity-value">{panelOpacity == null ? '默认' : Math.round(panelOpacity * 100) + '%'}</span>
               <input
                 type="range"
-                aria-label="悬浮窗透明度"
-                min={50}
+                aria-label="悬浮窗不透明度"
+                min={0}
                 max={100}
-                step={2}
-                value={Math.round((overlayPrefs?.opacity ?? 1) * 100)}
-                onInput={(e) => onOverlayPrefsPatch({ opacity: Number(e.currentTarget.value) / 100 })}
+                step={5}
+                value={Math.round((panelOpacity ?? 0.85) * 100)}
+                onInput={(e) => onOverlayPrefsPatch({ panelOpacity: Number(e.currentTarget.value) / 100 })}
               />
             </Row>
             <Row

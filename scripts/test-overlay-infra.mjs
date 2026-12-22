@@ -312,12 +312,18 @@ test('OverlayController: 默认 forward 穿透、无 Alt 误触、F8/F9/F10/Esc 
   };
   ctrl.setPreferences({
     themeOverride: 'hud',
-    opacity: 0.85,
+    panelOpacity: 0,
     readyBoardQuad: customReadyQuad,
     scaleOverrides: { prep: { enemy: 0.8 }, boss_combat: { boss_damage: 0.85 } },
   });
   assert.equal(ctrl.getPreferences().themeOverride, 'hybrid', '悬浮窗风格应固定为 A/B 混合');
-  assert.equal(ctrl.getPreferences().opacity, 0.85);
+  assert.equal(ctrl.getPreferences().panelOpacity, 0, '0 是有效值，不得被夹到更高');
+  ctrl.setPreferences({ panelOpacity: 7 });
+  assert.equal(ctrl.getPreferences().panelOpacity, 1);
+  ctrl.setPreferences({ railEnabled: true });
+  assert.equal(ctrl.getPreferences().panelOpacity, 1, '其他设置不影响不透明度');
+  ctrl.setPreferences({ panelOpacity: null });
+  assert.equal(ctrl.getPreferences().panelOpacity, null);
   assert.deepEqual(ctrl.getPreferences().readyBoardQuad, customReadyQuad);
   assert.deepEqual(ctrl.getPreferences().scaleOverrides, { prep: { enemy: 0.8 }, boss_combat: { boss_damage: 0.85 } });
   // 单独复位某个挂件缩放（移除键）后不得残留旧值
@@ -1166,6 +1172,7 @@ test('boss-damage-shared-coords (REQ-029): Boss 作战期 / R15 休整滞留 / �
     },
   };
   for (const [label, fn] of [['ui', phaseMod.normalizeOverlayPreferences], ['main', normalizeMainPrefs]]) {
+    assert.deepEqual([0, 0.5, 1, 7, null, 'x'].map((v) => fn({ panelOpacity: v }).panelOpacity), [0, 0.5, 1, 1, null, null], `${label}: 底色不透明度`);
     const migrated = fn(legacyRaw);
     assert.deepEqual(migrated.positionOverrides.boss_combat?.boss_damage, { x: 11, y: 26 }, `${label} 应迁移旧 boss_prep.boss_damage 坐标`);
     assert.equal(migrated.positionOverrides.boss_prep?.boss_damage, undefined, `${label} 迁移后应清理旧 boss_prep.boss_damage`);

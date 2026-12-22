@@ -637,3 +637,59 @@ export class SklandClient {
     return this.writeCache(summary);
   }
 }
+
+export type SklandAutoResult =
+  | { state: 'done'; summary: SklandGarrisonSummary }
+  | { state: 'missing'; summary: SklandGarrisonSummary }
+  | { state: 'failed'; error: string };
+
+/**
+ * 对局结束后自动同步。森空岛入库可能比游戏结算慢，所以稍等再查，查不到刚结束的这局就再试，
+ * 次数用完即停；又打完一局时只保留最新的一轮。
+ */
+export class SklandAutoSync {
+  private timer: ReturnType<typeof setTimeout> | null = null;
+  private turn = 0;
+
+  constructor(
+    private readonly deps: {
+      enabled: () => boolean;
+      fetch: () => Promise<SklandGarrisonSummary>;
+      done: (result: SklandAutoResult) => void;
+      delaysMs?: number[];
+    },
+  ) {}
+
+  matchEnded(endedAt = Date.now()): void {
+    this.cancel();
+    if (this.deps.enabled()) this.wait(this.turn, 0, endedAt);
+  }
+
+  cancel(): void {
+    this.turn++;
+    if (this.timer) clearTimeout(this.timer);
+    this.timer = null;
+  }
+
+  private wait(turn: number, attempt: number, endedAt: number): void {
+    const delays = this.deps.delaysMs ?? [20_000, 60_000, 180_000];
+    this.timer = setTimeout(() => void this.run(turn, attempt, endedAt, attempt + 1 >= delays.length), delays[attempt]);
+    this.timer.unref?.();
+  }
+
+  private async run(turn: number, attempt: number, endedAt: number, last: boolean): Promise<void> {
+    if (turn !== this.turn || !this.deps.enabled()) return;
+    let result: SklandAutoResult;
+    try {
+      const summary = await this.deps.fetch();
+      // 游戏与本机时钟、保存时刻略有出入，留 5 分钟余量。
+      const found = summary.recent.some((r) => (r.endTs || r.ts) >= endedAt - 5 * 60_000);
+      result = { state: found ? 'done' : 'missing', summary };
+    } catch (err) {
+      result = { state: 'failed', error: err instanceof Error ? err.message : String(err) };
+    }
+    if (turn !== this.turn) return;
+    if (result.state === 'done' || last) this.deps.done(result);
+    else this.wait(turn, attempt + 1, endedAt);
+  }
+}

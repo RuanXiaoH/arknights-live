@@ -625,7 +625,14 @@ export function Career({ active, saved, rescan, companion: l, records, guideRequ
               {/* 只隐藏不卸载：森空岛面板负责把已同步的战绩读进总览。 */}
               <div hidden={part !== 'review'}>
                 <ReviewSettings {...l}>
-                  {l.devFeatures && <Account active={active && page === '设置'} update={setCloud} />}
+                  {l.devFeatures && (
+                    <Account
+                      active={active && page === '设置'}
+                      autoSync={l.prefs.sklandAutoSync}
+                      setAutoSync={(sklandAutoSync) => l.update({ sklandAutoSync })}
+                      update={setCloud}
+                    />
+                  )}
                 </ReviewSettings>
                 {loading && (
                   <p class="index-note">
