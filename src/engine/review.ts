@@ -39,10 +39,36 @@ export interface ReviewEvent {
 }
 
 export interface ReviewShop {
-  actions: Array<{ kind: 'buy' | 'sell' | 'pick'; product: ShopProduct }>;
+  /** fromChoice：从寻呼等免费候选里拿的，不是从商店货架买的。 */
+  actions: Array<{ kind: 'buy' | 'sell' | 'pick'; product: ShopProduct; fromChoice?: boolean }>;
   refreshes: number;
   openingTerm: number | null;
-  seen: ShopProduct[];
+  /** times：本回合新刷出的张数；0 表示全是上回合锁定留下的。 */
+  seen: Array<ShopProduct & { times: number }>;
+}
+
+type ShelfCell = { i: number; chess?: number | null; p: number };
+
+/** 逐次对比货架，找出新刷出的格子。重复同步、购买后剩余、锁定保留和三选一后复原都不算新刷出。 */
+export class ShelfTracker {
+  private shelf = new Map<number, number | null | undefined>();
+  private refreshed = false;
+  /** 当前显示的是寻呼、信标等给出的免费候选（不足 3 张时引擎按普通货架处理）。 */
+  choosing = false;
+
+  refresh(): void {
+    this.refreshed = true;
+  }
+
+  sync<T extends ShelfCell>(cells: T[]): T[] {
+    if (!cells.length) return [];
+    const added = cells.filter((c) => this.refreshed || this.shelf.get(c.i) !== c.chess);
+    this.choosing = !this.refreshed && added.length > 0 && cells.length <= 3 && cells.every((c) => c.p === 0);
+    if (this.choosing) return [];
+    this.shelf = new Map(cells.map((c) => [c.i, c.chess]));
+    this.refreshed = false;
+    return added;
+  }
 }
 
 export interface ReviewRoundSummary {
@@ -187,7 +213,7 @@ export interface LocalHistoryMatchItem {
   boss14: number | null;
   boss15: number | null;
   lineup: Array<{ name: string; av: string }>;
-  /** 本局商店出现过的干员（按回合计）与买入次数，供总览抓取率 */
+  /** 本局商店刷出的干员张数与买入张数，供总览抓取率 */
   grabs?: Array<{ name: string; av: string; seen: number; grabbed: number }>;
   file: string;
   name: string;
@@ -432,7 +458,6 @@ interface RoundBucket {
   assistPhase: boolean;
   settledHp: number | null;
   shop: ReviewShop;
-  seenProducts: Set<number>;
   round: number;
   startAbs: number;
   battleStartAbs: number | null;
@@ -478,7 +503,6 @@ export function buildMatchReview(record: MatchRecord, rawChess: ChessData, asset
         goldStart: st.gold,
         settledHp: null,
         shop: { actions: [], refreshes: 0, openingTerm: st.term, seen: [] },
-        seenProducts: new Set(),
         hpStart: st.hp,
         lastPrepState: null,
         firstBattleState: null,
@@ -514,7 +538,9 @@ export function buildMatchReview(record: MatchRecord, rawChess: ChessData, asset
   };
 
   let lastRound = 0;
+  const shelf = new ShelfTracker();
   for (const f of frames) {
+    const fromChoice = shelf.choosing;
     const previousShelf = engine.current.shop;
     const previousBoard = engine.current.board;
     const steps = engine.push(f);
@@ -525,12 +551,15 @@ export function buildMatchReview(record: MatchRecord, rawChess: ChessData, asset
       const b = ensureBucket(round, f.t, st);
       b.endAbs = Math.max(b.endAbs, f.t);
       if (b.shop.openingTerm == null && st.term != null) b.shop.openingTerm = st.term;
-      // 只统计本回合实际同步的货架。重复同步、购买后剩余格和三选一不会增加种类。
+      // 只统计本回合实际同步的货架，免费候选不算商店出现。
       if (st.phase === 'prep' && !st.options && previousShelf !== st.shop) {
-        for (const { n, chess, av, kind, standInFor } of st.shop) {
-          if (chess == null || b.seenProducts.has(chess)) continue;
-          b.seenProducts.add(chess);
-          b.shop.seen.push({ n, chess, av, kind, standInFor });
+        const added = new Set(shelf.sync(st.shop));
+        for (const cell of shelf.choosing ? [] : st.shop) {
+          const { n, chess, av, kind, standInFor } = cell;
+          if (chess == null) continue;
+          let item = b.shop.seen.find((p) => p.chess === chess);
+          if (!item) b.shop.seen.push((item = { n, chess, av, kind, standInFor, times: 0 }));
+          if (added.has(cell)) item.times++;
         }
       }
       if (b.goldStart == null && st.gold != null) b.goldStart = st.gold;
@@ -583,9 +612,16 @@ export function buildMatchReview(record: MatchRecord, rawChess: ChessData, asset
 
       // 单局页需要包含低费干员；攻略时间线仍沿用原来的关键事件筛选。
       if (s.product && (s.kind === 'buy' || s.kind === 'sell' || s.kind === 'pick')) {
-        b.shop.actions.push({ kind: s.kind, product: s.product });
+        b.shop.actions.push({
+          kind: s.kind,
+          product: s.product,
+          ...(s.kind === 'buy' && fromChoice ? { fromChoice } : {}),
+        });
       }
-      if (s.kind === 'refresh') b.shop.refreshes++;
+      if (s.kind === 'refresh') {
+        b.shop.refreshes++;
+        shelf.refresh();
+      }
 
       if (s.kind === 'upgrade') {
         pushEvent(b, s, true, 'upgrade');
@@ -1544,10 +1580,10 @@ function grabsOf(rev: MatchReview): NonNullable<LocalHistoryMatchItem['grabs']> 
   for (const r of rev.rounds) {
     for (const p of r.shop.seen) {
       const e = entry(p);
-      if (e) e.seen++;
+      if (e) e.seen += p.times;
     }
     for (const a of r.shop.actions) {
-      if (a.kind !== 'buy') continue;
+      if (a.kind !== 'buy' || a.fromChoice) continue;
       const e = entry(a.product);
       if (e) e.grabbed++;
     }
