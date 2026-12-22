@@ -206,6 +206,8 @@ export interface LocalHistoryMatchItem {
   coopLeaks: number | null;
   cover: number | null;
   spent: number | null;
+  /** spent 中未能对应到操作的差额（G），0 表示完全对上 */
+  spentGap?: number;
   refresh: number | null;
   modeId: string | null;
   difficulty: string;
@@ -1640,6 +1642,7 @@ export function briefFromReview(rev: MatchReview): CachedMatchBrief['item'] {
     coopLeaks: mine?.leakedIntoAssist ?? null,
     cover: mine?.caughtForTeam ?? null,
     spent: complete ? rev.rounds.reduce((sum,r) => sum + r.finance!.expenses.reduce((a,b) => a+b, 0), 0) : null,
+    spentGap: complete ? rev.rounds.reduce((sum,r) => sum + r.finance!.gap, 0) : undefined,
     refresh: complete ? rev.rounds.reduce((sum,r) => sum + r.finance!.paid + r.finance!.free, 0) : null,
     modeId: rev.meta.modeId,
     difficulty: rev.meta.modeName,
@@ -1744,7 +1747,7 @@ export function summarizeLocalHistory(
       durationMs: it.durationMs, interrupted: it.interrupted,
       openingBand: it.openingBand,
       soloLeaks: it.soloLeaks,
-      coopLeaks: it.coopLeaks, cover: it.cover, spent: it.spent, refresh: it.refresh,
+      coopLeaks: it.coopLeaks, cover: it.cover, spent: it.spent, spentGap: it.spentGap, refresh: it.refresh,
       modeId: it.modeId,
       difficulty: it.difficulty,
       finalHp: it.finalHp,

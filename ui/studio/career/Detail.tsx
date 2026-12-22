@@ -5,7 +5,7 @@ import { MatchConfig, Squad } from './Squad';
 import { Group, LineupBoard, LineupUnit, RoundBonds, RoundNumbers, RoundEvents, Shop, SpareItems } from './RoundInfo';
 import { BoardView } from '../components/BoardView';
 import { layerValue, roundDamage, roundsOf, type Match, type Round } from './model';
-import { axis, BondIcon, bondUrl, Finance, growth, Icon, Plot, Short, Strategy, tooltip } from './Visuals';
+import { axis, BondIcon, bondUrl, Finance, gapHint, growth, Icon, Plot, Short, Strategy, tooltip } from './Visuals';
 
 function VideoFrame({ file, ms }: { file: string; ms: number }) {
   const [result, setResult] = useState<{ dataUrl: string; errorMs: number | null }>();
@@ -511,10 +511,14 @@ export function Detail({ match: m, review, replay, guide, dev, error }: Props) {
       note: value != null && share != null ? '占全队 ' + (share * 100).toFixed(1) + '%' : undefined,
     };
   };
-  const stats: Array<ReturnType<typeof stat> & { note?: string }> = [
+  const stats: Array<ReturnType<typeof stat> & { note?: string; hint?: string }> = [
     stat('漏怪', m.leaks, 'var(--leak)'),
     ...(coop ? [stat('兜怪', m.cover, 'var(--cover)')] : []),
-    stat('整局消费 · G', m.spent, 'var(--gold)'),
+    {
+      ...stat('整局消费 · G', m.spent, 'var(--gold)'),
+      note: m.spentGap ? '含 ' + m.spentGap + ' G 差额' : undefined,
+      hint: gapHint + '整局消费可能有同等大小的误差。',
+    },
     stat('最终商店等级', last?.tier, 'var(--tier)'),
     bossStat(14, m.boss14),
     bossStat(15, m.boss15),
@@ -582,7 +586,11 @@ export function Detail({ match: m, review, replay, guide, dev, error }: Props) {
                 <span>{st.label}</span>
               </div>
               <div class="stat-value">{st.value ?? '—'}</div>
-              {st.note && <div class="stat-note">{st.note}</div>}
+              {st.note && (
+                <div class="stat-note" title={st.hint}>
+                  {st.note}
+                </div>
+              )}
             </div>
           ))}
         </div>

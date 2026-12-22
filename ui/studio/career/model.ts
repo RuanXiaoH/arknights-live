@@ -57,6 +57,8 @@ export interface Match {
   boss14?: number | null;
   boss15?: number | null;
   spent?: number;
+  /** 整局消费里未能对应到操作的差额（G） */
+  spentGap?: number;
   refresh?: number;
   cover?: number;
   leaks?: number;
@@ -129,6 +131,7 @@ export function localMatch(rec: RecordSummary, item?: LocalHistoryMatchItem): Ma
     leaks: item?.soloLeaks ?? item?.coopLeaks ?? undefined,
     cover: item?.cover ?? undefined,
     spent: item?.spent ?? undefined,
+    spentGap: item?.spentGap || undefined,
     refresh: item?.refresh ?? undefined,
     units: item?.lineup || [],
     boss14: item?.boss14,
@@ -286,7 +289,7 @@ export function withOfficial(local: Match[], recent: SklandRecordItem[]): Match[
       m.mode !== mode(o)
     )
       return false;
-    if (m.spent != null && o.coinCost != null && m.spent !== o.coinCost) return false;
+    if (m.spent != null && o.coinCost != null && Math.abs(m.spent - o.coinCost) > (m.spentGap ?? 0)) return false;
     const start = o.startTs && Math.abs(m.ts - o.startTs) < 90000;
     const end = o.endTs && Math.abs(m.ts + m.durationMs - o.endTs) < 90000;
     if ((o.startTs && !start) || (o.endTs && !end)) return false;
@@ -327,7 +330,9 @@ export function withOfficial(local: Match[], recent: SklandRecordItem[]): Match[
           ...m,
           official,
           result: official.unknownResult ? m.result : official.success ? 'win' : 'loss',
-          spent: m.spent ?? official.coinCost,
+          // 本地有未归类差额时，以森空岛的整局消费为准。
+          spent: m.spentGap ? (official.coinCost ?? m.spent) : (m.spent ?? official.coinCost),
+          spentGap: official.coinCost == null ? m.spentGap : undefined,
           bossKilled: official.bossKilled,
           secretKilled: official.secretKilled,
         }

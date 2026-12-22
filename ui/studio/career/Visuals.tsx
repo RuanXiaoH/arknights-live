@@ -292,7 +292,9 @@ const costCats: Array<[string, string]> = [
   ['装备', '#2ec5d3'],
   ['刷新', '#a98bf5'],
   ['升本', '#ffcc00'],
+  ['其他', '#a9aeb5'],
 ];
+export const gapHint = '这部分差额没有找到对应的操作，已按增减计入资金获取或资金花费的「其他」。';
 export function Finance({ rows, number, select }: { rows: Round[]; number: number; select: (n: number) => void }) {
   const list = number ? rows.filter((r) => r.number === number) : rows;
   const covered = list.filter((r) => r.expenses);
@@ -300,6 +302,7 @@ export function Finance({ rows, number, select }: { rows: Round[]; number: numbe
   const totals = (key: 'income' | 'expenses', from: Round[], cats: Array<[string, string]>) =>
     cats.map(([name, color], i) => ({ name, color, value: sum(from.map((r) => r[key]?.[i] ?? 0)) }));
   const missing = list.filter((r) => !r.expenses || !r.income);
+  const gaps = covered.filter((r) => r.source?.finance?.gap);
   return (
     <div class="card finance-card">
       <div class="card-head">
@@ -321,6 +324,9 @@ export function Finance({ rows, number, select }: { rows: Round[]; number: numbe
         <Ring title="资金花费" slices={totals('expenses', covered, costCats)} empty={!covered.length} />
       </div>
       <small>{missing.length ? missing.map((r) => 'R' + r.number).join('、') + ' 收支待核对' : ''}</small>
+      <small title={gapHint}>
+        {gaps.length ? gaps.map((r) => 'R' + r.number + '（' + r.source!.finance!.gap + ' G）').join('、') + '有少量差额计入「其他」' : ''}
+      </small>
     </div>
   );
 }
