@@ -10,7 +10,7 @@ const root=path.resolve(__dirname,'..'), chess=loadChessData(root);
 function income(n,opening,strategy,prev){
  const ledger=new FinanceLedger(chess,1);
  function add(i,opening,closing){
-  ledger.rows.set(i,{pending:[],value:{opening,closing,unknown:0,expenses:[opening-closing,0,0,0],income:[0,0,0,0,0,0]}});
+  ledger.rows.set(i,{pending:[],value:{opening,closing,gap:0,expenses:[opening-closing,0,0,0,0],income:[0,0,0,0,0,0]}});
  }
  if(prev!=null)add(n-1,prev,prev);
  add(n,opening,0);
@@ -23,6 +23,47 @@ assert.equal(income(4,10,'坎诺特').incomeKnown,false);
 assert.equal(income(4,0,'复奏').complete,true);
 assert.equal(income(15,13,'复奏').income[5],2);
 console.log('PASS deferred and carried funds, known zero, missing carry and R15 remainder');
+{
+ const unit=[...chess.charIds.keys()][0],item=[...chess.itemIds.keys()][0];
+ const id=(n,...rest)=>{const b=Buffer.alloc(4+rest.length);b.writeUInt32BE(n);rest.forEach((v,i)=>b[4+i]=v);return b;};
+ const refresh=[315,Buffer.alloc(0)],upgrade=[321,Buffer.alloc(0)],event=[331,Buffer.from([0])];
+ const buy=(n,cell)=>[317,id(n,cell,0)],pick=n=>[317,id(n,0,1)],sell=n=>[325,id(n,0)],use=n=>[323,Buffer.concat([Buffer.alloc(4),id(n)])];
+ const base=(o={})=>({gold:20,tier:2,price:6,seq:5,type:0,vision:0,active:true,pieces:new Set([1,2]),gear:new Set([9]),
+  goods:[{index:0,chess:unit,price:3},{index:1,chess:item,price:2}],...o});
+ // steps：[排队的请求, 快照的变化, 回执编号]
+ function play(steps,start={}){
+  const ledger=new FinanceLedger(chess,1);let last=base(start);
+  const row={pending:[],value:{opening:last.gold,closing:null,expenses:[0,0,0,0,0],income:[0,0,0,0,0,0],free:0,paid:0,gap:0}};
+  ledger.rows.set(1,row);
+  for(const [asked,change,receipt] of steps){
+   for(const [msg,data] of asked)ledger.feed({dir:'c2s',msg,data},{round:1,phase:'prep'});
+   const next={...last,...change};ledger.settle(row,last,next,receipt);last=next;
+  }
+  row.value.closing=last.gold;
+  const r={round:1};ledger.finish([r],'复奏');const f=r.finance;
+  f.income[5]-=16; // 开场 20G 里超出基础发放的部分
+  return [f.expenses,f.income.slice(1),f.paid,f.free,f.gap,f.complete];
+ }
+ const none=[0,0,0,0,0];
+ const check=(name,got,want)=>assert.deepEqual(got,want,name);
+ check('刷新同时打开三选一，序号 +2',play([[[refresh],{gold:19,seq:7,type:1}]]),[[0,0,1,0,0],none,1,0,0,true]);
+ check('序号从 127 回到 1',play([[[refresh],{gold:20,seq:1,type:1}]],{seq:127}),[[0,0,0,0,0],none,0,1,0,true]);
+ check('策略抉择给钱',play([[[event],{gold:24}]]),[[0,0,0,0,0],[0,0,0,0,4],0,0,0,true]);
+ check('策略抉择不给钱',play([[[event],{}]]),[[0,0,0,0,0],none,0,0,0,true]);
+ check('连点两次刷新，各有快照',play([[[refresh,refresh],{gold:19,seq:6}],[[],{gold:18,seq:7}]]),[[0,0,2,0,0],none,2,0,0,true]);
+ check('连点两次刷新，只有一份快照',play([[[refresh,refresh],{gold:19,seq:7}]]),[[0,0,1,0,0],none,1,1,0,true]);
+ check('出售和刷新合在一份快照',play([[[sell(1),refresh],{gold:20,seq:6,pieces:new Set([2])}]]),[[0,0,1,0,0],[0,0,1,0,0],1,0,0,true]);
+ check('连买两件，回执先后到',play([[[buy(70,0),buy(71,1)],{gold:17},70],[[],{gold:15},71]]),[[3,2,0,0,0],none,0,0,0,true]);
+ check('购买、升本、刷新连点',play([[[buy(70,0),upgrade,refresh],{gold:17},70],[[],{gold:11,tier:3}],[[],{gold:10,seq:6}]]),[[3,0,1,6,0],none,1,0,0,true]);
+ check('购买回执丢失，由下一份快照补出',play([[[buy(70,0)],{}],[[refresh],{gold:16,seq:6}]]),[[3,0,1,0,0],none,1,0,0,true]);
+ check('穿戴装备后免费刷新仍计数',play([[[use(9)],{}],[[refresh],{seq:6}]]),[[0,0,0,0,0],none,0,1,0,true]);
+ check('没有生效的请求不影响',play([[[refresh,upgrade],{}],[[pick(70)],{}]]),[[0,0,0,0,0],none,0,0,0,true]);
+ check('少 1G 计入其他花费',play([[[],{gold:19}]]),[[0,0,0,0,1],none,0,0,1,true]);
+ check('多 2G 计入其他收入',play([[[],{gold:22}]]),[[0,0,0,0,0],[0,0,0,0,2],0,0,2,true]);
+ check('差额太大仍待核对',play([[[],{gold:14}]]),[[0,0,0,0,6],none,0,0,6,false]);
+ check('一增一减不互相抵消',play([[[],{gold:17}],[[],{gold:20}]]),[[0,0,0,0,3],[0,0,0,0,3],0,0,6,false]);
+ console.log('PASS finance: refresh with free choice, event reward, queued and merged requests, small and large leftovers');
+}
 {
  const shelf=new ShelfTracker(),cells=(codes,p=2)=>codes.map((chess,i)=>({i,chess,p})).filter(c=>c.chess!=null);
  const added=(codes,p)=>shelf.sync(cells(codes,p)).map(c=>c.chess);
@@ -44,8 +85,8 @@ if(sample){
  const record=readRecord(path.join(dir,sample)),review=buildMatchReview(record,chess);
  const summary=briefFromReview(review);
  assert.equal(review.rounds.length,15);
- assert(review.rounds.every(r=>r.finance.complete && r.finance.difference===0));
- assert.deepEqual([summary.spent,summary.refresh,summary.soloLeaks],[416,136,7]);
+ assert(review.rounds.every(r=>r.finance.complete && r.finance.difference===0 && r.finance.gap===0));
+ assert.deepEqual([summary.spent,summary.spentGap,summary.refresh,summary.soloLeaks],[416,0,136,7]);
  assert.deepEqual([summary.boss14,summary.boss15],[1588633,6401153]);
  assert(summary.grabs.every(g=>g.grabbed<=g.seen));
  // 薇薇安娜另有两次来自寻呼类免费候选，不计入购买。
@@ -56,13 +97,18 @@ if(sample){
   assert.equal(names.length,b.total);assert(b.survivors.every(u=>names.includes(u.name)));
  }
  const r8=review.rounds.find(r=>r.round===8);
- assert.deepEqual(r8.finance.expenses,[9,0,1,8]);
+ assert.deepEqual(r8.finance.expenses,[9,0,1,8,0]);
  assert.deepEqual([r8.finance.paid,r8.finance.free,r8.summary.settledHp],[1,1,11]);
  const first=record.frames.findIndex(f=>f.msg===354);
  const duplicate=record.frames.slice();duplicate.splice(first,0,record.frames[first]);
  assert.equal(briefFromReview(buildMatchReview({...record,frames:duplicate},chess)).spent,416);
+ // 丢一份购买回执：后面的快照能补出这笔钱，整局消费不变。
  const missing=record.frames.filter((_,i)=>i!==first);
- assert.equal(briefFromReview(buildMatchReview({...record,frames:missing},chess)).spent,null);
+ assert.deepEqual((b=>[b.spent,b.spentGap])(briefFromReview(buildMatchReview({...record,frames:missing},chess))),[416,0]);
+ // 整个回合没有服务器快照时仍然不给总数。
+ const lost=new Set(),state=new LiveEngine(chess,review.meta.mySeat,true);
+ for(const f of record.frames){state.push(f);if(state.current.round===5&&[302,306,354].includes(f.msg))lost.add(f);}
+ assert.equal(briefFromReview(buildMatchReview({...record,frames:record.frames.filter(f=>!lost.has(f))},chess)).spent,null);
  const interrupted=buildMatchReview({...record,header:{...record.header,interrupted:true}},chess);
  assert.equal(interrupted.meta.cleared,false);
  console.log('PASS 15 real rounds, 416G, free refresh, duplicate and missing receipt, manual stop');
