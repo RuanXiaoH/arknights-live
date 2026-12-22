@@ -1,5 +1,6 @@
 // Run after npm run build. Tests never write into records/.
 const assert=require('node:assert/strict');
+const {normalizeStudioPrefs,studioDefaults}=require('../dist/main/studio-prefs');
 const {FinanceLedger}=require('../dist/engine/finance');
 const {readRecord}=require('../dist/engine/record');
 const {buildMatchReview,briefFromReview,ShelfTracker}=require('../dist/engine/review');
@@ -7,6 +8,8 @@ const {loadChessData}=require('../dist/engine/chess');
 const {LiveEngine}=require('../dist/engine/engine');
 const path=require('node:path'),fs=require('node:fs');
 const root=path.resolve(__dirname,'..'), chess=loadChessData(root);
+assert.deepEqual(normalizeStudioPrefs({scale:0,close:'bad',start:'bad',autoStart:'x'}),studioDefaults);
+assert.equal(normalizeStudioPrefs({autoStart:true}).autoStart,true);
 function income(n,opening,strategy,prev){
  const ledger=new FinanceLedger(chess,1);
  function add(i,opening,closing){
@@ -22,7 +25,7 @@ assert.equal(income(4,10,'坎诺特',3).income[0],7);
 assert.equal(income(4,10,'坎诺特').incomeKnown,false);
 assert.equal(income(4,0,'复奏').complete,true);
 assert.equal(income(15,13,'复奏').income[5],2);
-console.log('PASS deferred and carried funds, known zero, missing carry and R15 remainder');
+console.log('PASS prefs, deferred and carried funds, known zero, missing carry and R15 remainder');
 {
  const shelf=new ShelfTracker(),cells=(codes,p=2)=>codes.map((chess,i)=>({i,chess,p})).filter(c=>c.chess!=null);
  const added=(codes,p)=>shelf.sync(cells(codes,p)).map(c=>c.chess);

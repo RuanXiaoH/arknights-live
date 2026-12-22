@@ -35,7 +35,8 @@ interface Props {
   terrainBundle: TerrainBundle | null;
   routeData: unknown;
   devMode: boolean;
-  onBackCompact: () => void;
+  backLabel: string;
+  onBack: () => void;
   onOpenReview: () => void;
   onOverlayPreview: () => void;
   onMark: () => void;
@@ -151,7 +152,7 @@ export function ReplayView(props: Props) {
     terrainBundle,
     routeData,
     devMode,
-    onBackCompact,
+    onBack, backLabel,
     onOpenReview,
     onOverlayPreview,
     onMark,
@@ -486,8 +487,8 @@ export function ReplayView(props: Props) {
       {/* 顶部栏 */}
       <header class="st-r-top">
         <div class="st-r-top-left">
-          <button class="st-btn sm" onClick={onBackCompact} title="收起回放大窗，回到精简设置面板">
-            ← 精简面板
+          <button class="st-btn sm" onClick={onBack} title={backLabel}>
+            ← {backLabel}
           </button>
 
           <select
@@ -581,7 +582,7 @@ export function ReplayView(props: Props) {
           </button>
           {devFeatures && (
             <button class="st-btn cyan sm" onClick={onOpenReview}>
-              ✦ 复盘攻略
+              攻略中心
             </button>
           )}
         </div>

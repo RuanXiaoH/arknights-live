@@ -1,11 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'preact/hooks';
-import type {
-  LiveStatus,
-  OverlayPreferences,
-  OverlayRuntimeStatus,
-  SimViewState,
-  ViewState,
-} from '@shared/types';
+import type { LiveStatus, OverlayPreferences, OverlayRuntimeStatus, SimViewState, ViewState } from '@shared/types';
 import type {
   AppInfo,
   CaptureBackend,
@@ -25,7 +19,8 @@ import type {
 import type { RoundMark, Step } from '../../src/engine/engine';
 import type { SimPreferences } from '../../src/main/sim-service';
 import type { VideoPreferences } from '../../src/live/video-prefs';
-import { LauncherView } from './components/LauncherView';
+import { Career } from './career/Career';
+import type { CompanionProps } from './career/Companion';
 import { ReplayView } from './components/ReplayView';
 
 declare global {
@@ -57,9 +52,24 @@ function readCaptureBackend(): CaptureBackend {
 
 export function StudioApp() {
   const api = window.api;
+  const [saved, setSaved] = useState<{ name: string; continuing: boolean }>();
+  const [prefs, setPrefs] = useState(api!.studioPrefs);
+  const [prefError, setPrefError] = useState('');
+  const [actionError, setActionError] = useState('');
+  const [rescan, setRescan] = useState(0);
+  const lastAttempt = useRef('');
+  const starting = useRef(false);
+  const listRequest = useRef(0);
+  const refreshRecords = useCallback(async () => {
+    if (!api) return;
+    const seq = ++listRequest.current;
+    const list = await api.listRecords();
+    if (seq === listRequest.current) setRecords(Array.isArray(list) ? list : []);
+  }, [api]);
   const assetsBase = api?.assetsBase || '../assets';
 
-  const [mode, setMode] = useState<StudioMode>('compact');
+  const [mode, setMode] = useState<StudioMode>('career');
+  const [guideRequest, setGuideRequest] = useState<{ file?: string }>();
   const [devMode, setDevMode] = useState<boolean>(readDevMode);
   const [appInfo, setAppInfo] = useState<AppInfo | null>(null);
   const [records, setRecords] = useState<RecordSummary[]>([]);
@@ -186,9 +196,10 @@ export function StudioApp() {
       api.onOverlayPrefs((p) => setOverlayPrefs(p)),
       api.onRecordsChanged((payload) => {
         if (Array.isArray(payload.records)) {
+          ++listRequest.current;
           setRecords(payload.records);
         } else {
-          void api.listRecords().then((list) => setRecords(Array.isArray(list) ? list : []));
+          void refreshRecords();
         }
         if (payload.deleted) {
           setActiveRecordFile((prev) => (prev === payload.deleted ? null : prev));
@@ -196,14 +207,14 @@ export function StudioApp() {
         if (payload.active !== undefined) setActiveRecordFile(payload.active || null);
       }),
       api.onLiveStatus(updateLive),
-      api.onLiveSaved(() => {
-        // 落盘只刷新列表，当前打开路径完全由主进程帧决定。
-        void api.listRecords().then((list) => setRecords(Array.isArray(list) ? list : []));
+      api.onLiveSaved(({ file, continuing }) => {
+        void refreshRecords();
+        if (file) setSaved({ name: file, continuing: Boolean(continuing) });
       }),
     ];
 
     void api.appInfo().then((info) => setAppInfo(info));
-    void api.listRecords().then((list) => setRecords(Array.isArray(list) ? list : []));
+    void refreshRecords();
     void api.routeData().then((d) => setRouteData(d));
     void api.overlayStatus().then((st) => {
       if (st) setOverlayStatus(st);
@@ -225,7 +236,7 @@ export function StudioApp() {
         if (typeof u === 'function') u();
       });
     };
-  }, [api, refreshLiveSources]);
+  }, [api, refreshLiveSources, refreshRecords]);
 
   // 加载当前关卡完整地形包（含底图尺寸、像素格坐标与地形属性）
   const mapStage = state && state.round >= 14 ? 'boss' : 'initial';
@@ -275,30 +286,74 @@ export function StudioApp() {
     else await api.openRecord(file);
   };
 
-  const handleOpenReplay = async (file?: string) => {
-    if (file) await handleSelectRecord(file);
-    await switchMode('replay');
-  };
-
   const handleSwitchLive = async () => {
     if (!listening || !api) return;
     await api.studioSetSource('live');
-    if (mode === 'compact') await switchMode('replay');
+    if (mode !== 'replay') await switchMode('replay');
   };
 
-  const handleLiveStart = async () => {
-    if (!api) return;
-    const winItem = (liveWinData?.windows ?? []).find((w) => w.hwnd === selectedHwnd);
-    const nic = interfaces.find((n) => n.name === selectedIfName);
-    await api.liveStart({
-      hwnd: selectedHwnd || undefined,
-      title: winItem?.title || undefined,
-      ifIndex: nic ? nic.index : undefined,
-      ifName: nic ? nic.name : undefined,
-      captureBackend,
-      recordVideo: Boolean(videoPrefs?.enabled),
-    });
+  const handleLiveStart = async (autoHwnd?: string) => {
+    if (!api || listening || starting.current) return;
+    starting.current = true;
+    setActionError('');
+    lastAttempt.current = autoHwnd || liveWinData?.autoHwnd || '';
+    try {
+      const winItem = (liveWinData?.windows ?? []).find((w) => w.hwnd === selectedHwnd);
+      const nic = interfaces.find((n) => n.name === selectedIfName);
+      await api.liveStart({
+        hwnd: autoHwnd ? undefined : selectedHwnd || undefined,
+        title: autoHwnd ? undefined : winItem?.title || undefined,
+        ifIndex: nic ? nic.index : undefined,
+        ifName: nic ? nic.name : undefined,
+        captureBackend,
+        recordVideo: Boolean(videoPrefs?.enabled),
+      });
+    } catch {
+      setActionError('启动失败，请刷新游戏窗口与网卡后重试。');
+    } finally {
+      starting.current = false;
+    }
   };
+
+  // Arm once per appearance. Manual stop or cancelled elevation must not restart a listener.
+  const auto = useRef({ start: handleLiveStart, listening });
+  auto.current = { start: handleLiveStart, listening };
+  useEffect(() => {
+    if (!api || !prefs.autoStart || !videoPrefs || !appInfo) return;
+    let cancelled = false,
+      busy = false;
+    const check = async () => {
+      if (busy || auto.current.listening || starting.current) return;
+      busy = true;
+      try {
+        const data = await api.liveWindows();
+        if (cancelled || auto.current.listening) return;
+        setLiveWinData(data);
+        if (!data.autoHwnd) {
+          lastAttempt.current = '';
+          return;
+        }
+        if (
+          data.canCapture &&
+          data.autoHwnd !== lastAttempt.current &&
+          (captureBackendRef.current !== 'npcap' || data.npcapReady) &&
+          (captureBackendRef.current !== 'etw' || data.etwReady)
+        ) {
+          await auto.current.start(data.autoHwnd);
+        }
+      } catch {
+        /* a transient window enumeration error may resolve at the next poll */
+      } finally {
+        busy = false;
+      }
+    };
+    void check();
+    const timer = setInterval(check, 5000);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, [api, prefs.autoStart, !!videoPrefs, !!appInfo]);
 
   const handleOverlayPrefsPatch = async (patch: Partial<OverlayPreferences>) => {
     if (!api) return;
@@ -321,70 +376,84 @@ export function StudioApp() {
   const devFeatures = Boolean(appInfo?.devFeatures);
   const effectiveDevMode = devFeatures && devMode;
 
+  const companion: CompanionProps = {
+    prefs,
+    prefError,
+    actionError,
+    update: (patch) => {
+      void api!
+        .setStudioPrefs(patch)
+        .then((p) => {
+          setPrefs(p);
+          setPrefError('');
+        })
+        .catch(() => setPrefError('未能保存设置，请检查数据目录权限。'));
+    },
+    rebuild: () => {
+      void refreshRecords().then(()=>setRescan(n=>n+1));
+    },
+    appInfo,
+    devFeatures,
+    liveWinData,
+    selectedHwnd,
+    onSelectHwnd: setSelectedHwnd,
+    captureBackend,
+    onSelectCaptureBackend: handleSelectCaptureBackend,
+    interfaces,
+    selectedIfName,
+    onSelectIfName: setSelectedIfName,
+    onRefreshLiveSources: () => void refreshLiveSources({ force: true }),
+    listening,
+    live,
+    onSwitchLive: () => void handleSwitchLive(),
+    onLiveStart: () => void handleLiveStart(),
+    onLiveStop: () => void api?.liveStop(),
+    onMinimizeToTray: () => void api?.minimizeToTray(),
+    onOpenNpcap: () => void api?.openNpcapDownload(),
+    onOpenVideoDir: () => void api?.openVideoDir(),
+    onOpenAppDir: () => void api?.openAppDir?.(),
+    onOpenDataDir: () => void api?.openDataDir(),
+    onOpenLogsDir: () => void api?.openLogsDir?.(),
+    overlayStatus,
+    overlayPrefs,
+    onOverlayPreview: () => void api?.overlayPreview(),
+    onOverlayPrefsPatch: (p) => void handleOverlayPrefsPatch(p),
+    videoPrefs,
+    onVideoPrefsPatch: (p) => void handleVideoPrefsPatch(p),
+    simPrefs,
+    onSimPrefsPatch: (p) => void handleSimPrefsPatch(p),
+    devMode: effectiveDevMode,
+    onToggleDevMode: handleToggleDevMode,
+  };
+
   return (
     <div class="st-app">
-      {/* 与 Windows 暗色 titleBarOverlay 无缝融合的自定义可拖拽顶栏 */}
-      <div class="st-titlebar">
-        <div class="st-titlebar-left">
-          <span class="st-logo-mini">卫</span>
-          <span class="st-titlebar-name">Arknights Live</span>
-          <span class="st-titlebar-sub">卫戍协议伴侣</span>
+      {mode === 'replay' && (
+        <div class="st-titlebar">
+          <div class="st-titlebar-left">
+            <span class="st-logo-mini">卫</span>
+            <span class="st-titlebar-name">卫戍协议复盘</span>
+            <span class="st-titlebar-sub">{viewSource === 'live' ? '实时画面' : '历史回放'}</span>
+          </div>
         </div>
-        <div class="st-titlebar-right">
-          {devFeatures && mode === 'compact' && (
-            <button
-              class="st-btn sm"
-              onClick={() => void api?.openReview()}
-              title="打开独立复盘与攻略工作台"
-            >
-              ✦ 复盘攻略
-            </button>
-          )}
-        </div>
-      </div>
+      )}
 
       <div class="st-app-body">
-        {mode === 'compact' ? (
-          <LauncherView
-            appInfo={appInfo}
-            devFeatures={devFeatures}
-            records={records}
-            activeRecordFile={activeRecordFile}
-            liveWinData={liveWinData}
-            selectedHwnd={selectedHwnd}
-            onSelectHwnd={setSelectedHwnd}
-            captureBackend={captureBackend}
-            onSelectCaptureBackend={handleSelectCaptureBackend}
-            interfaces={interfaces}
-            selectedIfName={selectedIfName}
-            onSelectIfName={setSelectedIfName}
-            onRefreshLiveSources={() => void refreshLiveSources({ force: true })}
-            listening={listening}
-            live={live}
-            onSwitchLive={() => void handleSwitchLive()}
-            onLiveStart={() => void handleLiveStart()}
-            onLiveStop={() => void api?.liveStop()}
-            onMinimizeToTray={() => void api?.minimizeToTray()}
-            onOpenNpcap={() => void api?.openNpcapDownload()}
-            onOpenVideoDir={() => void api?.openVideoDir()}
-            onOpenAppDir={() => void api?.openAppDir?.()}
-            onOpenDataDir={() => void api?.openDataDir()}
-            onOpenLogsDir={() => void api?.openLogsDir?.()}
-            overlayStatus={overlayStatus}
-            overlayPrefs={overlayPrefs}
-            onOverlayPreview={() => void api?.overlayPreview()}
-            onOverlayPrefsPatch={(p) => void handleOverlayPrefsPatch(p)}
-            videoPrefs={videoPrefs}
-            onVideoPrefsPatch={(p) => void handleVideoPrefsPatch(p)}
-            simPrefs={simPrefs}
-            onSimPrefsPatch={(p) => void handleSimPrefsPatch(p)}
-            devMode={effectiveDevMode}
-            onToggleDevMode={handleToggleDevMode}
-            onOpenReplay={(file) => void handleOpenReplay(file)}
-            onOpenReview={(file) => void api?.openReview(file)}
-            onRecordContextMenu={(file) => void api?.recordContextMenu(file)}
-          />
-        ) : (
+        <Career
+          saved={saved}
+          rescan={rescan}
+          active={mode === 'career'}
+          companion={companion}
+          records={records}
+          guideRequest={guideRequest}
+          onReplay={async (file, ms) => {
+            await handleSelectRecord(file);
+            await api?.pause();
+            await api?.seek(ms);
+            await switchMode('replay');
+          }}
+        />
+        {mode === 'replay' && (
           <ReplayView
             key={viewSource === 'replay' ? activeRecordFile : t0}
             viewSource={viewSource}
@@ -410,8 +479,16 @@ export function StudioApp() {
             terrainBundle={terrainBundle}
             routeData={routeData}
             devMode={effectiveDevMode}
-            onBackCompact={() => void switchMode('compact')}
-            onOpenReview={() => void api?.openReview(activeRecordFile ?? undefined)}
+            backLabel="返回复盘"
+            onBack={() => {
+              if (viewSource === 'replay') void api?.pause();
+              void switchMode('career');
+            }}
+            onOpenReview={() => {
+              if (viewSource === 'replay') void api?.pause();
+              setGuideRequest({ file: viewSource === 'replay' ? (activeRecordFile ?? undefined) : undefined });
+              void switchMode('career');
+            }}
             onOverlayPreview={() => void api?.overlayPreview()}
             onMark={() => void api?.mark()}
             onPlay={() => void api?.play()}
