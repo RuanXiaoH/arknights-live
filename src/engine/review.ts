@@ -85,7 +85,7 @@ export interface ReviewRoundSummary {
   assistTotal: number | null;
   /** 本回合完整协防明细（含每名玩家漏怪与类别、前后场兜底者与分别兜住数、干员击杀归属、仍漏/超时） */
   assist: AssistanceView | null;
-  /** 联机回合发生过协防，但明细缺失或未结算。全队无人漏怪时没有协防阶段，不算缺失 */
+  /** 联机回合进入过协防，但明细缺失或未结算。全队无人漏怪或人人漏怪时没有协防阶段，不算缺失 */
   assistMissing?: boolean;
   enemyType: string | null;
   enemyTypeName: string | null;
@@ -770,8 +770,8 @@ export function buildMatchReview(record: MatchRecord, rawChess: ChessData, asset
     const assist = assistByRound.get(b.round) ?? null;
     const assistTotal = assist ? assist.total : b.assistTotal;
     const assistMissing = Boolean(finalSnapshot.modeId?.startsWith('mode_multi')) && (assist
-      ? assist.status !== 'settled' || assist.pending > 0
-      : b.assistPhase || (b.leaks ?? 0) > 0);
+      ? (assist.status !== 'settled' && assist.status !== 'timeout') || assist.pending > 0
+      : b.assistPhase);
 
     const tags: string[] = [];
     if (isBoss) tags.push('Boss 战');
@@ -1608,7 +1608,11 @@ export function briefFromReview(rev: MatchReview): CachedMatchBrief['item'] {
     ? normalRounds.reduce((total, r) => total + r.summary.leaks!, 0) : null;
   const coop = rev.meta.modeId?.startsWith('mode_multi') && normalRounds.length === Math.min(13, rev.meta.maxRound)
     && normalRounds.length && normalRounds.every(r => r.summary.leaks != null && !r.summary.assistMissing);
-  const mine = coop ? rev.assistSummary.bySeat.find(p => p.seat === rev.meta.mySeat) : undefined;
+  // 座位未知时找不到自己那一行，只有整局没有协防才能确定是 0。
+  const mine = !coop ? undefined : rev.assistSummary.bySeat.find(p => p.seat === rev.meta.mySeat)
+    ?? (rev.assistSummary.rounds ? undefined : { leakedIntoAssist: 0, caughtForTeam: 0 });
+  // 人人漏怪时没人能协防，直接扣血，漏怪只在作战结算里。自己漏怪的回合不会去兜怪，兜怪数不受影响。
+  const unassistedLeaks = normalRounds.reduce((total, r) => total + (r.summary.assist ? 0 : r.summary.leaks ?? 0), 0);
   const complete = rev.rounds.length > 0 && rev.rounds.length === rev.meta.maxRound
     && rev.rounds.every((r, i) => r.round === i+1 && r.finance?.complete);
   const damageAt = (round: number) => {
@@ -1639,7 +1643,7 @@ export function briefFromReview(rev: MatchReview): CachedMatchBrief['item'] {
     interrupted: rev.meta.interrupted,
     openingBand: rev.strategy?.switched[0]?.band || rev.strategy?.band || '',
     soloLeaks,
-    coopLeaks: mine?.leakedIntoAssist ?? null,
+    coopLeaks: mine ? mine.leakedIntoAssist + unassistedLeaks : null,
     cover: mine?.caughtForTeam ?? null,
     spent: complete ? rev.rounds.reduce((sum,r) => sum + r.finance!.expenses.reduce((a,b) => a+b, 0), 0) : null,
     spentGap: complete ? rev.rounds.reduce((sum,r) => sum + r.finance!.gap, 0) : undefined,
