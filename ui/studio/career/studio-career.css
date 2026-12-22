@@ -96,7 +96,16 @@
   .rr-strip .round-chip {scroll-margin:6px;transition:none;}
   .layer-mode button {white-space:nowrap;}
   .rr-strip .round-chip:focus-visible {outline:1px solid var(--accent);}
-  @media(max-width:1180px){ #matchConfig {flex-direction:column;align-items:stretch;gap:6px;} }
+  #matchConfig {flex-direction:column;align-items:stretch;gap:0;}
+  .config-main {display:flex;align-items:center;gap:18px;}
+  .config-main .icon-chip-row {flex:1;min-width:0;}
+  .config-toggle {flex:none;margin-left:auto;white-space:nowrap;}
+  .ban-detail {margin-top:12px;padding-top:12px;border-top:1px solid var(--line);}
+  .ban-detail .bp-row {background:var(--surface-2);border-color:var(--line);border-left-color:var(--tier);border-radius:var(--radius);}
+  .ban-detail .bp-row.is-core {border-left-color:var(--accent);}
+  .ban-detail :is(.bp-full-bar,.bp-full-chip,.bp-phone,.bp-op-av,.bp-seg-toggle) {border-radius:var(--radius);}
+  .ban-detail .bp-sec-lbl {color:var(--text-2);}
+  @media(max-width:1180px){ .config-main {flex-direction:column;align-items:stretch;gap:6px;} }
 }
 
 @scope (.career) {
@@ -104,7 +113,17 @@
   .rank-head {display:flex;align-items:center;gap:14px;}
   .rank-head .section-title {flex:1;}
   .rank-head select {width:auto;}
-  .account {margin-top:18px;}
+  .settings-parts {display:grid;grid-template-columns:1fr 1fr;gap:12px;}
+  .settings-parts button {display:flex;flex-direction:column;gap:4px;padding:13px 18px;text-align:left;font:inherit;color:var(--muted);background:var(--surface);border:1px solid var(--line);border-bottom:2px solid var(--line-strong);cursor:pointer;transition:border-color var(--dur) var(--ease),background var(--dur) var(--ease);}
+  .settings-parts b {font-size:15px;color:var(--text-2);}
+  .settings-parts span {font-size:12px;}
+  .settings-parts button:hover {border-bottom-color:var(--text-2);}
+  .settings-parts button.active {background:var(--surface-2);border-bottom-color:var(--accent);}
+  .settings-parts button.active b {color:var(--accent);}
+  .settings-parts button:focus-visible {outline:1px solid var(--accent);outline-offset:2px;}
+  .settings-pane {scrollbar-gutter:stable;}
+  .account .btn-accent:disabled {opacity:.45;cursor:default;}
+  .settings-error {margin:0;font-size:12.5px;color:var(--loss);}
   .account .setting-control {width:58%;}
   .account .st-input {min-width:0;flex:1;}
   .account button {white-space:nowrap;}

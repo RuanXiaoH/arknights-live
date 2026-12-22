@@ -110,7 +110,6 @@ export function Companion(props: CompanionProps) {
     onOpenNpcap,
     onOpenVideoDir,
     onOpenAppDir,
-    onOpenDataDir,
     onOpenLogsDir,
     overlayStatus,
     overlayPrefs,
@@ -120,8 +119,6 @@ export function Companion(props: CompanionProps) {
     onVideoPrefsPatch,
     simPrefs,
     onSimPrefsPatch,
-    devMode,
-    onToggleDevMode,
   } = props;
 
   const windows = liveWinData?.windows ?? [];
@@ -371,31 +368,8 @@ export function Companion(props: CompanionProps) {
         <>
           <section class="card settings-card">
             <div class="settings-card-head">
-              <h2>界面与窗口</h2>
+              <h2>自动启动</h2>
             </div>
-            <Row title="启动页面">
-              <div class="segmented">
-                {(['总览', '对局', '攻略中心', '设置'] as const)
-                  .filter((p) => p !== '攻略中心' || devFeatures)
-                  .map((start) => (
-                    <button class={prefs.start === start ? 'active' : ''} onClick={() => update({ start })}>
-                      {start}
-                    </button>
-                  ))}
-              </div>
-            </Row>
-            <Row title="关闭窗口" hint="自动模式下，伴侣运行时收进托盘，其余时间退出">
-              <select
-                class="st-select"
-                value={prefs.close}
-                onChange={(e) => update({ close: e.currentTarget.value as StudioPrefs['close'] })}
-              >
-                <option value="auto">自动</option>
-                <option value="tray">收进托盘</option>
-                <option value="ask">每次询问</option>
-                <option value="exit">退出程序</option>
-              </select>
-            </Row>
             <Row
               title="检测到游戏时自动开始"
               hint="自动识别游戏窗口，手动停止后本次不会重启。可能出现系统授权提示"
@@ -413,30 +387,6 @@ export function Companion(props: CompanionProps) {
                 change={(hideOnStart) => update({ hideOnStart })}
               />
             </Row>
-            <Row title="一局结束后" hint="窗口在托盘里也会弹出；正在回放、编辑攻略或已开新局时不打断">
-              <select
-                class="st-select"
-                value={prefs.afterMatch}
-                onChange={(e) => update({ afterMatch: e.currentTarget.value as StudioPrefs['afterMatch'] })}
-              >
-                <option value="notice">在主界面提示</option>
-                <option value="open">自动弹出窗口并跳到这一局</option>
-                <option value="quiet">仅刷新列表</option>
-              </select>
-            </Row>
-            <Row title="复盘内容缩放">
-              <div class="segmented">
-                {[90, 100, 110, 125].map((scale) => (
-                  <button class={scale === prefs.scale ? 'active' : ''} onClick={() => update({ scale })}>
-                    {scale}%
-                  </button>
-                ))}
-              </div>
-            </Row>
-            <Row title="界面动效">
-              <Toggle label="界面动效" checked={prefs.motion} change={(motion) => update({ motion })} />
-            </Row>
-            {props.prefError && <p class="st-live-msg is-err">{props.prefError}</p>}
           </section>
           <section class="card settings-card">
             <div class="settings-card-head">
@@ -646,39 +596,100 @@ export function Companion(props: CompanionProps) {
               </>
             )}
           </section>
-          <section class="card settings-card">
-            <div class="settings-card-head">
-              <h2>数据与版本</h2>
-              <span class="setting-desc" title={appInfo?.spSource}>
-                Arknights Live v{appInfo?.version ?? '—'}
-                {devFeatures && ' · 开发版'}
-                {appInfo?.spCommit && ' · 模拟器 ' + appInfo.spCommit.slice(0, 7)}
-              </span>
-            </div>
-            <Row title="生涯统计" hint="重新扫描本地记录并重算摘要，保留原始文件">
-              <button class="btn-ghost" data-rebuild onClick={props.rebuild}>
-                重建统计
-              </button>
-            </Row>
-            <Row title="本地文件" hint="查看对局记录、程序文件与运行日志">
-              <button class="btn-ghost" onClick={onOpenDataDir}>
-                数据目录 ↗
-              </button>
-              <button class="btn-ghost" onClick={onOpenAppDir}>
-                程序目录 ↗
-              </button>
-              <button class="btn-ghost" onClick={onOpenLogsDir}>
-                日志目录 ↗
-              </button>
-            </Row>
-            {devFeatures && (
-              <Row title="开发者模式" hint="在回放中显示原始收包信息">
-                <Toggle label="开发者模式" checked={devMode} change={onToggleDevMode} />
-              </Row>
-            )}
-          </section>
         </>
       )}
+    </div>
+  );
+}
+
+/** 游戏外的复盘部分：主窗口、战绩来源与本地数据。children 放在两张卡片之间。 */
+export function ReviewSettings({ children, ...props }: CompanionProps & { children?: ComponentChildren }) {
+  const { prefs, update, appInfo, devFeatures, devMode, onToggleDevMode, onOpenAppDir, onOpenDataDir, onOpenLogsDir } = props;
+  return (
+    <div class="companion">
+      <section class="card settings-card">
+        <div class="settings-card-head">
+          <h2>复盘界面</h2>
+        </div>
+        <Row title="一局结束后" hint="窗口在托盘里也会弹出；正在回放、编辑攻略或已开新局时不打断">
+          <select
+            class="st-select"
+            value={prefs.afterMatch}
+            onChange={(e) => update({ afterMatch: e.currentTarget.value as StudioPrefs['afterMatch'] })}
+          >
+            <option value="notice">在主界面提示</option>
+            <option value="open">自动弹出窗口并跳到这一局</option>
+            <option value="quiet">仅刷新列表</option>
+          </select>
+        </Row>
+        <Row title="启动页面">
+          <div class="segmented">
+            {(['总览', '对局', '攻略中心', '设置'] as const)
+              .filter((p) => p !== '攻略中心' || devFeatures)
+              .map((start) => (
+                <button class={prefs.start === start ? 'active' : ''} onClick={() => update({ start })}>
+                  {start}
+                </button>
+              ))}
+          </div>
+        </Row>
+        <Row title="复盘内容缩放">
+          <div class="segmented">
+            {[90, 100, 110, 125].map((scale) => (
+              <button class={scale === prefs.scale ? 'active' : ''} onClick={() => update({ scale })}>
+                {scale}%
+              </button>
+            ))}
+          </div>
+        </Row>
+        <Row title="界面动效">
+          <Toggle label="界面动效" checked={prefs.motion} change={(motion) => update({ motion })} />
+        </Row>
+        <Row title="关闭窗口" hint="自动模式下，伴侣运行时收进托盘，其余时间退出">
+          <select
+            class="st-select"
+            value={prefs.close}
+            onChange={(e) => update({ close: e.currentTarget.value as StudioPrefs['close'] })}
+          >
+            <option value="auto">自动</option>
+            <option value="tray">收进托盘</option>
+            <option value="ask">每次询问</option>
+            <option value="exit">退出程序</option>
+          </select>
+        </Row>
+      </section>
+      {children}
+      <section class="card settings-card">
+        <div class="settings-card-head">
+          <h2>数据与版本</h2>
+          <span class="setting-desc" title={appInfo?.spSource}>
+            Arknights Live v{appInfo?.version ?? '—'}
+            {devFeatures && ' · 开发版'}
+            {appInfo?.spCommit && ' · 模拟器 ' + appInfo.spCommit.slice(0, 7)}
+          </span>
+        </div>
+        <Row title="生涯统计" hint="重新扫描本地记录并重算摘要，保留原始文件">
+          <button class="btn-ghost" data-rebuild onClick={props.rebuild}>
+            重建统计
+          </button>
+        </Row>
+        <Row title="本地文件" hint="查看对局记录、程序文件与运行日志">
+          <button class="btn-ghost" onClick={onOpenDataDir}>
+            数据目录 ↗
+          </button>
+          <button class="btn-ghost" onClick={onOpenAppDir}>
+            程序目录 ↗
+          </button>
+          <button class="btn-ghost" onClick={onOpenLogsDir}>
+            日志目录 ↗
+          </button>
+        </Row>
+        {devFeatures && (
+          <Row title="开发者模式" hint="在回放中显示原始收包信息">
+            <Toggle label="开发者模式" checked={devMode} change={onToggleDevMode} />
+          </Row>
+        )}
+      </section>
     </div>
   );
 }

@@ -1,54 +1,59 @@
 import { useState } from 'preact/hooks';
 import type { MatchReview } from '@engine/review';
+import { bannedMembers, BanPoolPanel, hasPagerShop3Access } from '@shared/BanPoolWidgets';
 import { type Match, type Round, roundDamage } from './model';
 import { bondUrl, BondIcon, Icon, Piece } from './Visuals';
 
 export function MatchConfig({ review }: { review: MatchReview }) {
+  const [open, setOpen] = useState(false),
+    [option, setOption] = useState(0);
   const pool = review.finalState.banPool;
   if (!pool || !pool.bonds.length) return null;
-  const banned = new Set(pool.bonds.map((b) => b.id));
-  const catalog = review.covenantCatalog;
-  const confirmed = pool.source === 'battle';
-  const available =
-    confirmed && pool.bonds.every((b) => catalog.some((c) => c.id === b.id))
-      ? catalog.filter((b) => !banned.has(b.id)).sort((a, b) => Number(b.isFaction) - Number(a.isFaction))
-      : [];
+  const left = new Set(pool.bonds.flatMap((b) => b.survivors.map((u) => u.name))).size;
+  const out = new Set(pool.bonds.flatMap((b) => bannedMembers(b, review.banMembers).map((u) => u.name))).size;
+  const expandable = left > 0 || !!pool.phoneCombos?.length || !!pool.pagerCombos?.length;
   return (
     <section class="card config-card" id="matchConfig">
-      <div class="card-head">
-        <div class="card-title-group">
-          <h2>对局配置</h2>
+      <div class="config-main">
+        <div class="card-head">
+          <h2>{pool.source === 'battle' ? '被 Ban 盟约' : '赛前预选'}</h2>
+        </div>
+        <div class="icon-chip-row">
+          {pool.bonds.map((b) => (
+            <span
+              class="icon-chip ban icon-only"
+              title={b.survivors.length ? '仍可使用 · ' + b.survivors.map((u) => u.name).join('、') : b.name}
+            >
+              <Icon name={b.name} size={28} src={bondUrl(b.id)} cls="gi-bond" />
+              <span class="icon-chip-cap">{b.name}</span>
+            </span>
+          ))}
+          {expandable && (
+            <button
+              class="btn-ghost config-toggle"
+              aria-expanded={open}
+              aria-controls="banDetail"
+              title="被 Ban 盟约里剩余与被 Ban 的干员，以及电话机、寻呼模块的必出组合"
+              onClick={() => setOpen(!open)}
+            >
+              {open ? '收起' : '剩 ' + left + ' · Ban ' + out} <span aria-hidden="true">{open ? '▴' : '▾'}</span>
+            </button>
+          )}
         </div>
       </div>
-      <dl class="config-list">
-        {!!available.length && (
-          <div class="config-row">
-            <dt title="根据本局盟约目录与禁用列表推得，与实际上场激活的盟约分开统计">开局盟约</dt>
-            <dd class="icon-chip-row">
-              {available.map((b) => (
-                <span class="icon-chip icon-only" title={b.shortDesc}>
-                  <Icon name={b.name} size={28} src={bondUrl(b.id)} cls="gi-bond" />
-                  <span class="icon-chip-cap">{b.name}</span>
-                </span>
-              ))}
-            </dd>
-          </div>
-        )}
-        <div class="config-row">
-          <dt>{confirmed ? '被 Ban 盟约' : '赛前预选'}</dt>
-          <dd class="icon-chip-row">
-            {pool.bonds.map((b) => (
-              <span
-                class="icon-chip ban icon-only"
-                title={b.survivors.length ? '仍可使用 · ' + b.survivors.map((u) => u.name).join('、') : b.name}
-              >
-                <Icon name={b.name} size={28} src={bondUrl(b.id)} cls="gi-bond" />
-                <span class="icon-chip-cap">{b.name}</span>
-              </span>
-            ))}
-          </dd>
+      {open && expandable && (
+        <div class="ban-detail" id="banDetail">
+          <BanPoolPanel
+            pool={pool}
+            members={review.banMembers}
+            assetsBase={window.api?.assetsBase ?? ''}
+            layout="studio"
+            selectedOptionIdx={option}
+            onSelectOption={setOption}
+            allowPagerShop3={review.rounds.some((r) => hasPagerShop3Access(r.preBattleState))}
+          />
         </div>
-      </dl>
+      )}
     </section>
   );
 }

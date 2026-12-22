@@ -10,8 +10,9 @@ import { FinanceLedger, type Finance } from './finance';
 import type { AssistanceView } from './assistance';
 import type { AttributionSummaryView } from './attribution';
 import { baseChessKey, chessName, cleanChessText, type ChessData } from './chess';
-import type { DamageRound } from './combat';
+import { withoutUnattributed, type DamageRound } from './combat';
 import {
+  BanSurvivorView,
   BoardView,
   CovenantView,
   EnemyPoolView,
@@ -307,6 +308,8 @@ export interface MatchReview {
   /** 本机全对局盟约层数归因汇总（精确协议 + 规则推演守恒校验 + Boss 战标注） */
   covenantAttribution: AttributionSummaryView | null;
   covenantCatalog: ReviewCovenantCatalogItem[];
+  /** 被 Ban 盟约在常规卡池里的全部干员（1→6 阶），减去 `banPool` 的剩余干员即为本局被 Ban 的干员 */
+  banMembers: Record<string, BanSurvivorView[]>;
   equipmentCatalog: ReviewEquipmentCatalogItem[];
   operatorCatalog: ReviewOperatorCatalogItem[];
   bondSeries: ReviewBondSeries[];
@@ -646,7 +649,7 @@ export function buildMatchReview(record: MatchRecord, rawChess: ChessData, asset
   }
 
   const finalSnapshot = cloneState(engine.current);
-  const finalDamage = finalSnapshot.damage.map((d) => ({ ...d, recent: [] }));
+  const finalDamage = finalSnapshot.damage.map((d) => ({ ...withoutUnattributed(d), recent: [] }));
   const finalAssistances: AssistanceView[] = finalSnapshot.assistances ?? [];
   const assistByRound = new Map<number, AssistanceView>(finalAssistances.map((a) => [a.round, a]));
   const assistSummary = summarizeAssistances(finalAssistances);
@@ -1062,6 +1065,20 @@ export function buildMatchReview(record: MatchRecord, rawChess: ChessData, asset
       Number(b.isFaction) - Number(a.isFaction),
   );
 
+  const banMembers: MatchReview['banMembers'] = {};
+  const finalPool = finalBoardState.banPool;
+  for (const bond of [...(finalPool?.bonds ?? []), ...(finalPool?.options ?? []).flatMap((o) => o.bonds)]) {
+    banMembers[bond.id] ??= chess.regularChars
+      .filter((c) => c.bonds.includes(bond.id))
+      .map((c) => ({
+        name: c.name,
+        av: c.av,
+        tier: c.tier,
+        keepBonds: [],
+        allBonds: c.bonds.map((b) => chess.bonds.get(b)?.name ?? b),
+      }));
+  }
+
   // 全量可穿戴装备目录（仅保留拥有本地高清图标的 70 件实战装备，供 P4 替换凑合装 / 补充推荐装）
   const equipDirCandidates = [
     assetsDir ? path.join(assetsDir, 'equipment-icons') : '',
@@ -1271,6 +1288,7 @@ export function buildMatchReview(record: MatchRecord, rawChess: ChessData, asset
     finalBonds,
     covenantAttribution: finalSnapshot.covenantAttribution ?? null,
     covenantCatalog,
+    banMembers,
     equipmentCatalog,
     operatorCatalog,
     bondSeries,

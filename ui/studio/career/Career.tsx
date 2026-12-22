@@ -2,7 +2,7 @@ import { Account } from './Account';
 import type { SklandGarrisonSummary } from '../../../src/main/skland';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import type { MatchReview, LocalHistoryMatchItem } from '@engine/review';
-import { Row, Companion, type CompanionProps } from './Companion';
+import { Row, Companion, ReviewSettings, type CompanionProps } from './Companion';
 import { GuidePage } from './GuidePage';
 import type { RecordSummary } from '../types';
 import { Detail } from './Detail';
@@ -18,6 +18,10 @@ import './settings.css';
 import './studio-career.css';
 
 const tabs = ['总览', '对局', '攻略中心', '设置'] as const;
+const settingParts = [
+  { id: 'game', name: '游戏内工具', desc: '抓包、悬浮窗、战前推演、录像' },
+  { id: 'review', name: '赛后复盘', desc: '复盘界面、森空岛战绩、本地数据' },
+] as const;
 const dayKey = (d: Date) =>
   d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
 function dateLabel(date: string) {
@@ -93,6 +97,7 @@ export function Career({ active, saved, rescan, companion: l, records, guideRequ
   const handled = useRef('');
 
   const [page, setPage] = useState<(typeof tabs)[number]>(initial);
+  const [part, setPart] = useState<(typeof settingParts)[number]['id']>('game');
   const [panel, setPanel] = useState(''),
     [drawer, setDrawer] = useState(false);
   const [filters, setFilters] = useState(blank),
@@ -596,13 +601,38 @@ export function Career({ active, saved, rescan, companion: l, records, guideRequ
                   {examples ? '演示期间的设置也会保存到本机' : '抓包方式与显示偏好自动保存'}
                 </span>
               </div>
-              <Companion {...l} />
-              {l.devFeatures && <Account active={active && page === '设置'} update={setCloud} />}
-              {loading && (
-                <p class="index-note">
-                  重建统计中 · {done} / {records.length}
+              <div class="settings-parts">
+                {settingParts.map((p) => (
+                  <button
+                    key={p.id}
+                    class={part === p.id ? 'active' : ''}
+                    aria-pressed={part === p.id}
+                    onClick={() => setPart(p.id)}
+                  >
+                    <b>{p.name}</b>
+                    <span>{l.devFeatures ? p.desc : p.desc.replace('森空岛战绩、', '')}</span>
+                  </button>
+                ))}
+              </div>
+              {l.prefError && (
+                <p role="alert" class="settings-error">
+                  {l.prefError}
                 </p>
               )}
+              <div hidden={part !== 'game'}>
+                <Companion {...l} />
+              </div>
+              {/* 只隐藏不卸载：森空岛面板负责把已同步的战绩读进总览。 */}
+              <div hidden={part !== 'review'}>
+                <ReviewSettings {...l}>
+                  {l.devFeatures && <Account active={active && page === '设置'} update={setCloud} />}
+                </ReviewSettings>
+                {loading && (
+                  <p class="index-note">
+                    重建统计中 · {done} / {records.length}
+                  </p>
+                )}
+              </div>
             </div>
           </section>
         </div>
