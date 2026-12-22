@@ -1224,7 +1224,7 @@ body,
 }
 
 .ov-dmg-callout.is-hovering {
-  background: rgba(8, 13, 23, 0.96);
+  background: rgba(8, 13, 23, var(--ov-panel-alpha, 0.96));
   border-color: color-mix(in srgb, var(--callout-accent, #f59e0b) 55%, rgba(255, 255, 255, 0.14));
   border-left-color: var(--callout-accent, #f59e0b);
   box-shadow: 0 6px 16px rgba(0, 0, 0, 0.5);
