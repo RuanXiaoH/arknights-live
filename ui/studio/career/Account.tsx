@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'preact/hooks';
-import type { SklandStatus, SklandGarrisonSummary } from '../../../src/main/skland';
-import { Row } from './Companion';
+import type { SklandAutoResult, SklandStatus, SklandGarrisonSummary } from '../../../src/main/skland';
+import { Row, Toggle } from './Companion';
 
 declare global {
   interface Window {
@@ -9,14 +9,19 @@ declare global {
       sklandSaveAuth: (cred: string, uid?: string) => Promise<SklandStatus>;
       sklandFetch: (season?: string) => Promise<SklandGarrisonSummary>;
       sklandClearAuth: () => Promise<SklandStatus>;
+      onSklandAuto: (cb: (result: SklandAutoResult) => void) => () => void;
     };
   }
 }
 export function Account({
   active,
+  autoSync,
+  setAutoSync,
   update,
 }: {
   active: boolean;
+  autoSync: boolean;
+  setAutoSync: (on: boolean) => void;
   update: (s: SklandGarrisonSummary | null) => void;
 }) {
   const [cred, setCred] = useState(''),
@@ -44,6 +49,21 @@ export function Account({
       alive = false;
     };
   }, [active]);
+  useEffect(
+    () =>
+      api.onSklandAuto((r) => {
+        const at = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+        if (r.state === 'failed') return setMessage(at + ' 自动同步失败，可手动重试。若一直失败，请重新保存凭证。');
+        setStatus((s) => s && { ...s, cached: r.summary });
+        update(r.summary);
+        setMessage(
+          r.state === 'done'
+            ? at + ' 已自动同步，本机累计 ' + r.summary.recent.length + ' 局。'
+            : at + ' 已自动同步，但森空岛还没有刚结束的这一局，可稍后手动同步。',
+        );
+      }),
+    [],
+  );
   async function run(action: 'save' | 'fetch' | 'clear') {
     if (busy || (action === 'clear' && !confirm('清除本机森空岛凭证？已同步的历史战绩会保留在本机，重新绑定同一角色后继续显示。'))) return;
     setBusy(true);
@@ -124,6 +144,16 @@ export function Account({
           <button class="btn-ghost" disabled={!status?.configured || busy} onClick={() => run('clear')}>
             清除
           </button>
+        </Row>
+        <Row
+          title="对局结束后自动同步"
+          hint={
+            status?.configured
+              ? '实时伴侣运行时，每局结束约 20 秒后联网同步，查不到这一局会再试两次'
+              : '需要先保存角色。开启后只在实时伴侣记录到对局结束时联网'
+          }
+        >
+          <Toggle label="对局结束后自动同步" checked={autoSync} change={setAutoSync} />
         </Row>
         {(busy || message) && (
           <div role="status" class="st-live-msg">

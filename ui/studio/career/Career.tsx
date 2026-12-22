@@ -628,6 +628,8 @@ export function Career({ active, saved, rescan, companion: l, records, guideRequ
                   {l.devFeatures && (
                     <Account
                       active={active && page === '设置'}
+                      autoSync={l.prefs.sklandAutoSync}
+                      setAutoSync={(sklandAutoSync) => l.update({ sklandAutoSync })}
                       update={setCloud}
                     />
                   )}

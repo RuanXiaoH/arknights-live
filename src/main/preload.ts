@@ -110,4 +110,9 @@ if (guideUrl) contextBridge.exposeInMainWorld('reviewApi', {
   sklandSaveAuth: (cred: string, uid?: string) => ipcRenderer.invoke('review:skland:save-auth', cred, uid),
   sklandClearAuth: () => ipcRenderer.invoke('review:skland:clear-auth'),
   sklandFetch: (seasonId?: string) => ipcRenderer.invoke('review:skland:fetch', seasonId),
+  onSklandAuto: (cb: (result: unknown) => void) => {
+    const h = (_e: unknown, result: unknown) => cb(result);
+    ipcRenderer.on('skland:auto', h);
+    return () => { ipcRenderer.removeListener('skland:auto', h); };
+  },
 });

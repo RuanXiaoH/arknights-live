@@ -29,7 +29,7 @@ import { watchWindow } from '../live/window-watch';
 import { OverlayController } from './overlay-window';
 import { pickAutoGameWindow } from './overlay-geometry';
 import type { GuideService } from './review-window';
-import type { SklandClient } from './skland';
+import type { SklandAutoSync, SklandClient } from './skland';
 import { buildMatchReview, suggestRecordName } from '../engine/review';
 import {
   DEFAULT_VIDEO_PREFERENCES,
@@ -401,6 +401,8 @@ function liveSummary() {
     } : null,
   };
 }
+
+let sklandAutoSync: SklandAutoSync | undefined;
 
 function sendStudio(channel: string, payload: unknown): void {
   if (win && !win.isDestroyed()) win.webContents.send(channel, payload);
@@ -1090,7 +1092,7 @@ app.whenReady().then(() => {
       return extractVideoFrame(meta.videoFile, meta.t0 + ms, meta.t0);
     });
     if (buildFeatures.devFeatures) {
-      const { SklandClient: SklandClientCtor } = require('./skland') as typeof import('./skland');
+      const { SklandClient: SklandClientCtor, SklandAutoSync: SklandAutoSyncCtor } = require('./skland') as typeof import('./skland');
       const sklandClient: SklandClient = new SklandClientCtor(app.getPath('userData'), careerStore);
       ipcMain.handle('review:history-stats', (_e, file?: string) => {
         const target = typeof file === 'string' && file ? file : replay.loaded?.file;
@@ -1120,11 +1122,23 @@ app.whenReady().then(() => {
       });
       ipcMain.handle('review:skland:status', () => sklandClient.getStatus());
       ipcMain.handle('review:skland:save-auth', (_e, cred: string, uid?: string) => sklandClient.saveAuth(cred, uid));
-      ipcMain.handle('review:skland:clear-auth', () => sklandClient.clearAuth());
-      ipcMain.handle('review:skland:fetch', (_e, seasonId?: string) => {
+      ipcMain.handle('review:skland:clear-auth', () => {
+        sklandAutoSync?.cancel();
+        return sklandClient.clearAuth();
+      });
+      const fetchSkland = (seasonId = '') => {
         const bondNames = new Map<string, string>();
         for (const [id, def] of chess.bonds.entries()) bondNames.set(id, def.name);
-        return sklandClient.fetchGarrisonSummary(typeof seasonId === 'string' ? seasonId : '', bondNames);
+        return sklandClient.fetchGarrisonSummary(seasonId, bondNames);
+      };
+      ipcMain.handle('review:skland:fetch', (_e, seasonId?: string) => fetchSkland(typeof seasonId === 'string' ? seasonId : ''));
+      sklandAutoSync = new SklandAutoSyncCtor({
+        enabled: () => studioPrefs.sklandAutoSync && sklandClient.getStatus().configured,
+        fetch: () => fetchSkland(),
+        done: (result) => {
+          if (result.state === 'failed') appLogger.warn('career', 'skland auto sync failed', { message: result.error });
+          sendStudio('skland:auto', result);
+        },
       });
       ipcMain.handle('review:draft:load', (_e, recordName: string) => guideService?.loadDraft(recordName) ?? null);
       ipcMain.handle('review:draft:save', (_e, recordName: string, draft: unknown) => guideService?.saveDraft(recordName, draft) ?? null);
@@ -1581,6 +1595,8 @@ app.whenReady().then(() => {
       }
       // continuing means the listener is armed, not that the next match has started.
       sendStudio('live:saved', { file: path.basename(file), continuing: Boolean(continuing) });
+      // 手动停止时保存的多半是没打完的局，森空岛不会有记录。
+      if (continuing) sklandAutoSync?.matchEnded();
     });
     session.on('finished', (st: LiveStatus) => {
       if (live !== session) return;

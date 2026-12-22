@@ -2,7 +2,7 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs'), os = require('node:os'), path = require('node:path');
 const { CareerStore, localIndexVersion } = require('../dist/main/career-db');
-const { SklandClient } = require('../dist/main/skland');
+const { SklandClient, SklandAutoSync } = require('../dist/main/skland');
 const { CareerIndex, listCareerRecords } = require('../dist/main/career-index');
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'career-db-'));
@@ -84,6 +84,32 @@ try {
 } finally {
   fs.rmSync(tmp, { recursive: true, force: true });
 }
+
+// 对局结束后自动同步：默认关、查到即停、查不到重试到上限、失败上报、连打只留最后一轮、可取消
+(async () => {
+  const end = 1_800_000_000_000;
+  const old = { recent: [{ ts: end - 3_600_000 }] }, fresh = { recent: [{ ts: end + 1000, endTs: end - 2000 }] };
+  const run = async (replies, { on = true, act } = {}) => {
+    const out = [];
+    let calls = 0;
+    const auto = new SklandAutoSync({
+      enabled: () => on, delaysMs: [5, 5, 5], done: (r) => out.push(r.state),
+      fetch: async () => { const r = replies[Math.min(calls++, replies.length - 1)]; if (r instanceof Error) throw r; return r; },
+    });
+    auto.matchEnded(end);
+    act?.(auto);
+    await new Promise((r) => setTimeout(r, 120));
+    return [calls, ...out];
+  };
+  assert.deepEqual(await run([fresh], { on: false }), [0]);
+  assert.deepEqual(await run([fresh]), [1, 'done']);
+  assert.deepEqual(await run([old, new Error('x'), fresh]), [3, 'done']);
+  assert.deepEqual(await run([old]), [3, 'missing']);
+  assert.deepEqual(await run([new Error('x')]), [3, 'failed']);
+  assert.deepEqual(await run([fresh], { act: (a) => a.matchEnded(end) }), [1, 'done']);
+  assert.deepEqual(await run([fresh], { act: (a) => a.cancel() }), [0]);
+  console.log('PASS optional Skland sync after a match: off by default, retry limit, failure, latest match only, cancel');
+})().catch((e) => { console.error(e); process.exitCode = 1; });
 
 // 7. 统计线程：首次解析入库，第二次直接命中数据库
 const records = path.resolve(__dirname, '..', 'records');
