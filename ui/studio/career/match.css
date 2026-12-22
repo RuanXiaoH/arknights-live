@@ -545,6 +545,7 @@
 }
 
 .stat.dim .stat-value { color: var(--muted); }
+.stat-note { margin-top: 3px; font-size: 11px; line-height: 1.2; color: var(--muted); }
 
 /* ==========================================================
    Final Squad & Bosses (Spec 5.3 #2)

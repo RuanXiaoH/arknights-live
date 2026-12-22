@@ -10,7 +10,7 @@ import { FinanceLedger, type Finance } from './finance';
 import type { AssistanceView } from './assistance';
 import type { AttributionSummaryView } from './attribution';
 import { baseChessKey, chessName, cleanChessText, type ChessData } from './chess';
-import { withoutUnattributed, type DamageRound } from './combat';
+import type { DamageRound } from './combat';
 import {
   BanSurvivorView,
   BoardView,
@@ -59,6 +59,8 @@ export interface ReviewRoundSummary {
   assistTotal: number | null;
   /** 本回合完整协防明细（含每名玩家漏怪与类别、前后场兜底者与分别兜住数、干员击杀归属、仍漏/超时） */
   assist: AssistanceView | null;
+  /** 联机回合发生过协防，但明细缺失或未结算。全队无人漏怪时没有协防阶段，不算缺失 */
+  assistMissing?: boolean;
   enemyType: string | null;
   enemyTypeName: string | null;
   enemyTotal: number;
@@ -427,6 +429,7 @@ function cloneState(s: ViewState): ViewState {
 }
 
 interface RoundBucket {
+  assistPhase: boolean;
   settledHp: number | null;
   shop: ReviewShop;
   seenProducts: Set<number>;
@@ -484,6 +487,7 @@ export function buildMatchReview(record: MatchRecord, rawChess: ChessData, asset
         leaks: null,
         hpLoss: 0,
         assistTotal: null,
+        assistPhase: false,
         bossName: null,
         bossId: null,
         bossEnemyId: null,
@@ -542,6 +546,7 @@ export function buildMatchReview(record: MatchRecord, rawChess: ChessData, asset
         // Boss 信息可能晚于开战首帧。只补元数据，保留真正的开战层数与站位。
         else if (st.boss?.round === round && !b.firstBattleState.boss) b.firstBattleState.boss = { ...st.boss };
       }
+      if (st.phase === 'assist') b.assistPhase = true;
       if (st.assistance?.round === round && st.assistance.total > 0) {
         b.assistTotal = Math.max(b.assistTotal ?? 0, st.assistance.total);
       }
@@ -649,7 +654,7 @@ export function buildMatchReview(record: MatchRecord, rawChess: ChessData, asset
   }
 
   const finalSnapshot = cloneState(engine.current);
-  const finalDamage = finalSnapshot.damage.map((d) => ({ ...withoutUnattributed(d), recent: [] }));
+  const finalDamage = finalSnapshot.damage.map((d) => ({ ...d, recent: [] }));
   const finalAssistances: AssistanceView[] = finalSnapshot.assistances ?? [];
   const assistByRound = new Map<number, AssistanceView>(finalAssistances.map((a) => [a.round, a]));
   const assistSummary = summarizeAssistances(finalAssistances);
@@ -726,6 +731,9 @@ export function buildMatchReview(record: MatchRecord, rawChess: ChessData, asset
 
     const assist = assistByRound.get(b.round) ?? null;
     const assistTotal = assist ? assist.total : b.assistTotal;
+    const assistMissing = Boolean(finalSnapshot.modeId?.startsWith('mode_multi')) && (assist
+      ? assist.status !== 'settled' || assist.pending > 0
+      : b.assistPhase || (b.leaks ?? 0) > 0);
 
     const tags: string[] = [];
     if (isBoss) tags.push('Boss 战');
@@ -760,6 +768,7 @@ export function buildMatchReview(record: MatchRecord, rawChess: ChessData, asset
         leaks: b.leaks,
         assistTotal,
         assist,
+        ...(assistMissing ? { assistMissing } : {}),
         enemyType,
         enemyTypeName,
         enemyTotal,
@@ -1560,10 +1569,8 @@ export function briefFromReview(rev: MatchReview): CachedMatchBrief['item'] {
     && normalRounds.length && normalRounds.every(r => r.summary.leaks != null)
     ? normalRounds.reduce((total, r) => total + r.summary.leaks!, 0) : null;
   const coop = rev.meta.modeId?.startsWith('mode_multi') && normalRounds.length === Math.min(13, rev.meta.maxRound)
-    && normalRounds.length && normalRounds.every(r => {
-      const a = r.summary.assist;
-      return a?.status === 'settled' && !a.pending && a.players.some(p => p.seat === rev.meta.mySeat);
-    });
+    && normalRounds.length && normalRounds.every(r => r.summary.leaks != null && !r.summary.assistMissing);
+  const mine = coop ? rev.assistSummary.bySeat.find(p => p.seat === rev.meta.mySeat) : undefined;
   const complete = rev.rounds.length > 0 && rev.rounds.length === rev.meta.maxRound
     && rev.rounds.every((r, i) => r.round === i+1 && r.finance?.complete);
   const damageAt = (round: number) => {
@@ -1594,8 +1601,8 @@ export function briefFromReview(rev: MatchReview): CachedMatchBrief['item'] {
     interrupted: rev.meta.interrupted,
     openingBand: rev.strategy?.switched[0]?.band || rev.strategy?.band || '',
     soloLeaks,
-    coopLeaks: coop ? normalRounds.reduce((sum,r) => sum + r.summary.assist!.players.find(p => p.seat === rev.meta.mySeat)!.leaks, 0) : null,
-    cover: coop ? normalRounds.reduce((sum,r) => sum + (r.summary.assist!.defenders.find(p => p.seat === rev.meta.mySeat)?.caught ?? 0), 0) : null,
+    coopLeaks: mine?.leakedIntoAssist ?? null,
+    cover: mine?.caughtForTeam ?? null,
     spent: complete ? rev.rounds.reduce((sum,r) => sum + r.finance!.expenses.reduce((a,b) => a+b, 0), 0) : null,
     refresh: complete ? rev.rounds.reduce((sum,r) => sum + r.finance!.paid + r.finance!.free, 0) : null,
     modeId: rev.meta.modeId,

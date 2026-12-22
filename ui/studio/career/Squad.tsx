@@ -70,6 +70,7 @@ export function Squad({ match, review, list }: { match: Match; review?: MatchRev
   const total = report ? report.total : match.demo ? (match.boss15 ?? match.boss14) : null;
   const team = report?.team || match.demoTeam || 0;
   const totalRound = current?.number ?? match.max;
+  const share = report ? report.share : total != null && team > 0 ? total / team : null;
   return (
     <section class="card squad-card">
       <div class="card-head">
@@ -84,12 +85,12 @@ export function Squad({ match, review, list }: { match: Match; review?: MatchRev
               第 {totalRound} 回合伤害 {Math.round(total).toLocaleString()}
             </span>
           )}
-          {total != null && team > 0 && (
+          {total != null && share != null && (
             <span
               class="tag tag-share"
               title={'本方 ' + Math.round(total).toLocaleString() + ' / 全队 ' + Math.round(team).toLocaleString()}
             >
-              本方伤害占全队 <b>{((100 * total) / team).toFixed(1)}%</b>
+              本方伤害占全队 <b>{(100 * share).toFixed(1)}%</b>
             </span>
           )}
         </div>
@@ -101,7 +102,9 @@ export function Squad({ match, review, list }: { match: Match; review?: MatchRev
       </div>
       {report && report.extra.length > 0 && (
         <div class="squad-dmg-extra">
-          另计伤害：{report.extra.map((o) => o.name + ' ' + Math.round(o.damage).toLocaleString()).join('　·　')}
+          未对应到干员的伤害：
+          {report.extra.map((o) => o.name + ' ' + Math.round(o.damage).toLocaleString()).join('　·　')}
+          {report.overReported && '（按逐次上报累计，各项相加会高于游戏结算的总伤害）'}
         </div>
       )}
       {units.some((u) => u.combined) && (

@@ -5,7 +5,7 @@ const {FinanceLedger}=require('../dist/engine/finance');
 const {readRecord}=require('../dist/engine/record');
 const {buildMatchReview,briefFromReview}=require('../dist/engine/review');
 const {loadChessData}=require('../dist/engine/chess');
-const {DamageTracker,withoutUnattributed}=require('../dist/engine/combat');
+const {LiveEngine}=require('../dist/engine/engine');
 const path=require('node:path'),fs=require('node:fs');
 const root=path.resolve(__dirname,'..'), chess=loadChessData(root);
 assert.deepEqual(normalizeStudioPrefs({scale:0,close:'bad',start:'bad',autoStart:'x'}),studioDefaults);
@@ -29,25 +29,6 @@ assert.equal(income(4,10,'坎诺特').incomeKnown,false);
 assert.equal(income(4,0,'复奏').complete,true);
 assert.equal(income(15,13,'复奏').income[5],2);
 console.log('PASS prefs, deferred and carried funds, known zero, missing carry and R15 remainder');
-{
- // 没有攻击者的伤害（来源 0）不进复盘统计；装置等其他来源保留，原始记录不变。
- const tracker=new DamageTracker(chess);
- const hit=(...params)=>({op:3,params});
- tracker.ensure(14,0,true);
- tracker.apply(14,{sender:1,seq:0,actions:[hit(1000,5,1,1),hit(70,-1,0,1),hit(70,-1,0,1),hit(30,-1,2,1),hit(9,-1,0,-1)]},false,1);
- const raw=tracker.rounds[0],clean=withoutUnattributed(raw);
- const seat1=r=>r.players.find(p=>p.seat===1).damage;
- assert.deepEqual([seat1(raw),seat1(clean)],[1170,1030]);
- assert.deepEqual(clean.operators.map(o=>o.damage),[1000,30]);
- assert.equal(raw.operators.length,4);
- const as=(source,damage)=>seat1(withoutUnattributed({...raw,players:[{seat:1,source,damage}]}));
- assert.equal(as('settlement',1170),1030);
- assert.equal(as('settlement',1030),1030,'本就不含时不重复扣');
- assert.equal(as('milestone',5000),5000);
- assert.equal(as('pending',null),null);
- assert.equal(withoutUnattributed(clean),clean);
- console.log('PASS attackerless damage stays out of review totals');
-}
 const dir=path.join(root,'records');
 const sample=fs.existsSync(dir) && fs.readdirSync(dir).find(n=>n.startsWith('2026-12-20_03-02-20_')&&n.endsWith('.jsonl'));
 if(sample){
@@ -56,8 +37,7 @@ if(sample){
  assert.equal(review.rounds.length,15);
  assert(review.rounds.every(r=>r.finance.complete && r.finance.difference===0));
  assert.deepEqual([summary.spent,summary.refresh,summary.soloLeaks],[416,136,7]);
- assert.deepEqual([summary.boss14,summary.boss15],[1587443,6401153]);
- assert(review.damage.every(d=>!d.operators.some(o=>o.unattributed)));
+ assert.deepEqual([summary.boss14,summary.boss15],[1588633,6401153]);
  const pool=review.finalState.banPool;
  for(const b of pool.bonds){
   const names=review.banMembers[b.id].map(u=>u.name);
@@ -75,3 +55,29 @@ if(sample){
  assert.equal(interrupted.meta.cleared,false);
  console.log('PASS 15 real rounds, 416G, free refresh, duplicate and missing receipt, manual stop');
 }else console.log('SKIP optional solo fixture');
+const coopSample=fs.existsSync(dir) && fs.readdirSync(dir).find(n=>n.startsWith('2026-12-21_21-18-11_')&&n.endsWith('.jsonl'));
+if(coopSample){
+ const record=readRecord(path.join(dir,coopSample)),review=buildMatchReview(record,chess);
+ const summary=briefFromReview(review),mine=review.assistSummary.bySeat[review.meta.mySeat-1];
+ assert.deepEqual([summary.coopLeaks,summary.cover,summary.spent],[16,44,254]);
+ assert.deepEqual([mine.leakedIntoAssist,mine.caughtForTeam],[16,44]);
+ // R15 用服务器结算：四人之和等于 Boss 总血量；R14 没有结算，本方取逐次上报。
+ const boss=n=>review.damage.find(d=>d.round===n),r15=boss(15);
+ assert.deepEqual([summary.boss14,summary.boss15],[2832960,4180597]);
+ assert(Math.abs(r15.players.reduce((n,p)=>n+p.damage,0)/r15.bossMaxHp-1)<0.001);
+ assert.equal(r15.operators.find(o=>o.seat===review.meta.mySeat&&o.name==='其他来源').damage,3300878);
+ assert.deepEqual([boss(14).bossMaxHp,boss(14).defeated],[12180375,true]);
+ // 没人漏怪就没有协防阶段，按 0 计；发生过协防但明细缺失则不给总数。
+ const quiet=review.rounds.filter(r=>!r.isBoss && !r.summary.assist);
+ assert.deepEqual(quiet.map(r=>[r.round,r.summary.leaks,!!r.summary.assistMissing]),[[2,0,false],[6,0,false]]);
+ const partial=review.rounds.find(r=>r.round===3);partial.summary.assistMissing=true;
+ assert.deepEqual([briefFromReview(review).coopLeaks,briefFromReview(review).cover],[null,null]);
+ // 只丢协防开始包时，引擎能从结算包补全；整段协防都丢了才算缺失。
+ const engine=new LiveEngine(chess,review.meta.mySeat,true);
+ const assistFrames=new Set(record.frames.filter(f=>{const before=engine.current.phase;engine.push(f);
+  return engine.current.round===1 && (before==='assist'||engine.current.phase==='assist');}));
+ const drop=set=>briefFromReview(buildMatchReview({...record,frames:record.frames.filter(f=>!set.has(f))},chess));
+ assert(assistFrames.size>1);
+ assert.deepEqual([drop(new Set([...assistFrames].slice(0,1))).coopLeaks,drop(assistFrames).coopLeaks],[16,null]);
+ console.log('PASS co-op leaks and cover from the assist summary, rounds without assist, missing assist');
+}else console.log('SKIP optional co-op fixture');

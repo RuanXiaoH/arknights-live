@@ -147,8 +147,6 @@ export interface DamageOperator {
   key:string; seat:number|null; chess:number|null; unitId?:number|null; name:string; avatar:string;
   standInFor?:string;
   damage:number; reported:number; ranking:number; hits:number;
-  /** 341 上报里来源为 0（没有攻击者）的伤害，例如 Boss 自身持续掉血；不属于任何干员。 */
-  unattributed?:boolean;
 }
 export interface DamagePlayer {
   seat:number;
@@ -166,21 +164,6 @@ export interface DamageRound {
   bossMaxHp?: number | null;
   /** 302 终局结算包确认的 Boss 击杀状态（true=击杀 / false=未击杀 / null=未结算） */
   defeated?: boolean | null;
-}
-
-/** 去掉没有攻击者的伤害，供复盘统计使用；实时界面和伤害日志仍保留原始上报。 */
-export function withoutUnattributed(row:DamageRound):DamageRound {
-  if(!row.operators.some(o=>o.unattributed)) return row;
-  const operators=row.operators.filter(o=>!o.unattributed);
-  const sumOf=(ops:DamageOperator[],seat:number)=>ops.reduce((n,o)=>n+(o.seat===seat?o.damage:0),0);
-  const players=row.players.map(p=>{
-    // 里程碑是按 Boss 血量换算的下限，不是逐次累加值，不能扣减。
-    if(p.damage==null || p.source==='milestone') return p;
-    const own=sumOf(operators,p.seat), extra=sumOf(row.operators,p.seat)-own;
-    // 总量取自榜单时本就不含这部分，扣减后不能低于干员伤害之和。
-    return extra>0 ? {...p,damage:Math.min(p.damage,Math.max(p.damage-extra,own))} : p;
-  });
-  return {...row,operators,players};
 }
 
 export class DamageTracker {
@@ -315,7 +298,6 @@ export class DamageTracker {
         const unitId=matched ? p[1] : null;
         const label=p[2]===0?'其他来源':p[2]===2?'装置伤害':p[2]===3?'无来源干员':`未知干员 #${p[1]}`;
         const op=this.operator(row,seat,chess,label,unitId);
-        if(p[2]===0)op.unattributed=true;
         op.reported+=p[0];op.hits++;op.damage=Math.max(op.reported,op.ranking);row.reports++;
         const event={at,seq:packet.seq,seat,attacker:p[1],name:op.name,damage:p[0],source:p[2]};
         row.recent.push(event);this.events.push({...event,round});

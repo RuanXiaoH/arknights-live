@@ -4,7 +4,7 @@ import type { TerrainBundle } from '../types';
 import { MatchConfig, Squad } from './Squad';
 import { Group, LineupBoard, LineupUnit, RoundBonds, RoundNumbers, RoundEvents, Shop, SpareItems } from './RoundInfo';
 import { BoardView } from '../components/BoardView';
-import { layerValue, roundsOf, type Match, type Round } from './model';
+import { layerValue, roundDamage, roundsOf, type Match, type Round } from './model';
 import { axis, BondIcon, bondUrl, Finance, growth, Icon, Plot, Short, Strategy, tooltip } from './Visuals';
 
 function VideoFrame({ file, ms }: { file: string; ms: number }) {
@@ -503,13 +503,21 @@ export function Detail({ match: m, review, replay, guide, dev, error }: Props) {
     color,
     dim: value == null,
   });
-  const stats = [
+  const bossStat = (n: 14 | 15, value?: number | null) => {
+    const row = review && list.find((r) => r.number === n);
+    const share = row ? roundDamage(review, row).share : null;
+    return {
+      ...stat('R' + n + ' Boss 伤害', value != null ? <Short v={value} /> : null, 'var(--accent)'),
+      note: value != null && share != null ? '占全队 ' + (share * 100).toFixed(1) + '%' : undefined,
+    };
+  };
+  const stats: Array<ReturnType<typeof stat> & { note?: string }> = [
     stat('漏怪', m.leaks, 'var(--leak)'),
     ...(coop ? [stat('兜怪', m.cover, 'var(--cover)')] : []),
     stat('整局消费 · G', m.spent, 'var(--gold)'),
     stat('最终商店等级', last?.tier, 'var(--tier)'),
-    stat('R14 Boss 伤害', m.boss14 != null ? <Short v={m.boss14} /> : null, 'var(--accent)'),
-    stat('R15 Boss 伤害', m.boss15 != null ? <Short v={m.boss15} /> : null, 'var(--accent)'),
+    bossStat(14, m.boss14),
+    bossStat(15, m.boss15),
   ];
   const durationMs = review?.meta.durationMs ?? m.durationMs;
   const source = m.demo
@@ -574,6 +582,7 @@ export function Detail({ match: m, review, replay, guide, dev, error }: Props) {
                 <span>{st.label}</span>
               </div>
               <div class="stat-value">{st.value ?? '—'}</div>
+              {st.note && <div class="stat-note">{st.note}</div>}
             </div>
           ))}
         </div>

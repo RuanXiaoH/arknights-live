@@ -49,6 +49,9 @@ const solo = { meta: {modeId: 'mode_single_19', mySeat: 1}, rounds: [round8] };
 assert.deepEqual([roundsOf(solo)[0].hp, roundsOf(solo)[0].hpLoss], [11,5]);
 const coop = { ...solo, meta: {modeId: 'mode_multi_normal', mySeat: 1} };
 assert.equal(roundsOf(coop)[0].leaks, undefined);
+const quiet = (extra) => roundsOf({...coop, rounds:[{...round8, summary:{...round8.summary, leaks:0, ...extra}}]})[0];
+assert.deepEqual([quiet().leaks, quiet().cover], [0,0], '无人漏怪时没有协防阶段');
+assert.equal(quiet({assistMissing:true}).cover, undefined);
 round8.summary.assist = {status: 'settled', pending:0, players:[{seat:1, leaks:5, caught:3, finalLeaks:2}], defenders:[{seat:2,caught:3}]};
 const assisted = roundsOf(coop)[0];
 assert.deepEqual([assisted.leaks, assisted.cover, assisted.saved, assisted.through], [5,0,3,2]);
@@ -90,6 +93,12 @@ assert.equal(analyze().extra[0].damage,10);
   assert.equal(share(multi,seats('reported','ranking','reported','reported')),null);
   assert.equal(share(multi,seats('reported','reported','reported','pending')),null);
   assert.equal(share({...multi,modeId:'mode_single_19'},seats('reported','reported','reported','reported')),null);
+  // R14 没有结算：全队共用血条，击杀后以 Boss 总血量为全队伤害；未确认击杀则不给比例。
+  const r14=(extra)=>roundDamage({meta:multi,damage:[{...dmg,players:seats('reported','milestone','milestone','reported'),...extra}]},boss).share;
+  assert.equal(r14({defeated:true,bossMaxHp:840}),0.25);
+  assert.equal(r14({defeated:true,bossMaxHp:200}),1,'溢出伤害不超过 100%');
+  assert.equal(r14({defeated:false,bossMaxHp:840}),null);
+  assert.equal(r14({defeated:true,bossMaxHp:null}),null);
 }
 dmg.endedAt=null;
 assert.equal(analyze().units[0].dps,undefined);

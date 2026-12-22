@@ -184,7 +184,10 @@ function defense(r: MatchReview['rounds'][number], meta: MatchReview['meta']) {
   if (meta.modeId?.startsWith('mode_single')) return { leaks: r.summary.leaks };
   const assist = r.summary.assist;
   const seat = meta.mySeat;
-  if (seat == null || !assist || assist.status !== 'settled' || assist.pending !== 0) return {};
+  if (seat == null || r.summary.assistMissing) return {};
+  // The game skips the assist phase when nobody leaked, so there is nothing to cover either.
+  if (!assist) return r.summary.leaks === 0 ? { leaks: 0, cover: 0, saved: 0, through: 0 } : {};
+  if (assist.status !== 'settled' || assist.pending !== 0) return {};
   const own = assist.players.find((p) => p.seat === seat);
   if (!own) return {};
   const defender = assist.defenders.find((d) => d.seat === seat);
@@ -201,6 +204,20 @@ export function shopGroups(shop: MatchReview['rounds'][number]['shop']) {
   }
   const order = { buy: 0, pick: 1, sell: 2 };
   return [...grouped.values()].sort((a, b) => order[a.kind] - order[b.kind]);
+}
+
+/** Whole-team boss damage, or 0 when it cannot be measured. */
+function teamDamage(d: MatchReview['damage'][number], modeId: string | null) {
+  if (!modeId?.startsWith('mode_multi')) return 0;
+  const all = (...sources: string[]) =>
+    d.players.length === 4 && d.players.every((p) => sources.includes(p.source) && p.damage != null);
+  const total = sum(d.players.map((p) => p.damage ?? 0));
+  if (all('settlement')) return total;
+  // All four players share one HP bar, so a defeated boss took exactly its max HP. Only the last
+  // boss gets a server settlement; teammates on the other battlefield are never reported to us.
+  if (d.defeated && d.bossMaxHp) return d.bossMaxHp;
+  // Ranking and milestone values are lower bounds, so a share needs a measured total for every seat.
+  return all('settlement', 'reported') ? total : 0;
 }
 
 export function roundDamage(review: MatchReview, row: Round) {
@@ -239,13 +256,7 @@ export function roundDamage(review: MatchReview, row: Round) {
     };
   });
   units.sort((a, b) => (b.damage ?? -1) - (a.damage ?? -1));
-  // Ranking and milestone values are lower bounds, so a share needs a measured total for every seat.
-  const team =
-    review.meta.modeId?.startsWith('mode_multi') &&
-    d.players.length === 4 &&
-    d.players.every((p) => (p.source === 'settlement' || p.source === 'reported') && p.damage != null)
-      ? sum(d.players.map((p) => p.damage!))
-      : 0;
+  const team = teamDamage(d, review.meta.modeId);
   return {
     units,
     extra: ops.filter((o) => !used.has(o)),
@@ -253,7 +264,9 @@ export function roundDamage(review: MatchReview, row: Round) {
     duration,
     total,
     team,
-    share: team > 0 && total != null ? total / team : null,
+    share: team > 0 && total != null ? Math.min(1, total / team) : null,
+    /** Per-hit reports can add up to more than the total the game settles. */
+    overReported: owner?.source === 'settlement' && total != null && own > total,
     source: owner?.source,
   };
 }
