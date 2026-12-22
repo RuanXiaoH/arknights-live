@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'preact/hooks';
+import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import type { EChartsCoreOption } from 'echarts/core';
 import type { Bond, Unit, Round } from './model';
 import { damageText, sum } from './model';
@@ -82,7 +82,11 @@ export function Piece({ unit: u, top = 0, size = 52 }: { unit: Unit; top?: numbe
         u.name +
         (u.elite ? ' · 精锐' : '') +
         (u.gear?.length ? '\n装备：' + u.gear.join(' / ') : '') +
-        (u.damage != null ? '\nBoss 伤害：' + Math.round(u.damage).toLocaleString() : '') +
+        (u.damage != null
+          ? '\nBoss 伤害：' +
+            Math.round(u.damage).toLocaleString() +
+            (u.share != null ? '（' + (100 * u.share).toFixed(1) + '%）' : '')
+          : '') +
         (u.dps != null ? '\nDPS：' + u.dps.toLocaleString() : '')
       }
     >
@@ -158,6 +162,7 @@ export function Plot({ className = 'chart-box', option, pick, count = 0, highlig
         animation: false,
         textStyle: { fontFamily: 'Bahnschrift, Microsoft YaHei UI' },
         ...option,
+        ...(node.closest('.reduce-motion') ? { animation: false } : {}),
       });
       chart.on('mouseover', (p: { name?: string }) => hoverRef.current?.(p.name ?? ''));
       chart.on('mouseout', () => hoverRef.current?.(''));
@@ -225,37 +230,45 @@ type Slice = { name: string; value: number; color: string };
 function Ring({ title, slices, empty }: { title: string; slices: Slice[]; empty: boolean }) {
   const shown = slices.filter((s) => s.value > 0).sort((a, b) => b.value - a.value);
   const total = sum(shown.map((s) => s.value));
-  const [hover, setHover] = useState('');
+  // The legend drives the ring; hovering the ring itself only marks the legend row.
+  const [row, setRow] = useState(''),
+    [sector, setSector] = useState('');
+  const hover = row || sector;
+  // Plot rebuilds its chart whenever the option changes, so hovering must not produce a new one.
+  const option = useMemo(
+    () => ({
+      // Only the hover transition is animated, not the first draw.
+      animation: true,
+      animationDuration: 0,
+      stateAnimation: { duration: 300, easing: 'cubicOut' as const },
+      tooltip: { ...tooltip, trigger: 'item', formatter: '{b}　{c} G' },
+      series: [
+        {
+          type: 'pie',
+          radius: ['66%', '88%'],
+          label: { show: false },
+          stillShowZeroSum: false,
+          emphasis: { scale: true, scaleSize: 6 },
+          emptyCircleStyle: { color: 'rgba(255,255,255,0.07)' },
+          itemStyle: { borderColor: '#131518', borderWidth: 2 },
+          data: shown.map((s) => ({ name: s.name, value: s.value, itemStyle: { color: s.color } })),
+        },
+      ],
+    }),
+    [JSON.stringify(shown)],
+  );
   return (
     <div class="finance-box">
       <div class="finance-ring">
-        <Plot
-          option={{
-            tooltip: { ...tooltip, trigger: 'item', formatter: '{b}　{c} G' },
-            series: [
-              {
-                type: 'pie',
-                radius: ['66%', '88%'],
-                label: { show: false },
-                stillShowZeroSum: false,
-                emphasis: { scale: true, scaleSize: 6 },
-                emptyCircleStyle: { color: 'rgba(255,255,255,0.07)' },
-                itemStyle: { borderColor: '#131518', borderWidth: 2 },
-                data: shown.map((s) => ({ name: s.name, value: s.value, itemStyle: { color: s.color } })),
-              },
-            ],
-          }}
-          highlight={hover}
-          onHover={setHover}
-        />
+        <Plot option={option} highlight={row} onHover={setSector} />
         <div class="finance-center">
           {title}
           <strong>{empty ? '暂无数据' : total + ' G'}</strong>
         </div>
       </div>
-      <div class="finance-key" onMouseLeave={() => setHover('')}>
+      <div class="finance-key" onMouseLeave={() => setRow('')}>
         {shown.map((s) => (
-          <div data-name={s.name} class={hover === s.name ? 'active' : ''} onMouseEnter={() => setHover(s.name)}>
+          <div data-name={s.name} class={hover === s.name ? 'active' : ''} onMouseEnter={() => setRow(s.name)}>
             <i style={{ background: s.color }} />
             {s.name}
             <b>{s.value} G</b>

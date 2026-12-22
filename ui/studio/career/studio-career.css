@@ -109,7 +109,7 @@
   .account .st-input {min-width:0;flex:1;}
   .account button {white-space:nowrap;}
   .notice {position:absolute;z-index:40;bottom:18px;right:22px;display:flex;align-items:center;gap:10px;padding:12px 16px;background:var(--surface-2);border-left:3px solid var(--accent);box-shadow:0 6px 20px #0007;}
-  .official-card p,.official-card .card-head span {font-size:12px;color:var(--text-2);}
+  .official-card p {font-size:12px;color:var(--text-2);}
   .official-card p {margin-top:10px;}
   .finance-card small {display:block;margin-top:10px;}
   @container (max-width:730px) {

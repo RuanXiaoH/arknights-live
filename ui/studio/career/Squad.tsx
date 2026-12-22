@@ -62,6 +62,9 @@ export function Squad({ match, review, list }: { match: Match; review?: MatchRev
   if (!units.length && !bosses.length) return null;
   const top = Math.max(0, ...units.map((u) => u.damage ?? 0));
   const last = current === list.at(-1);
+  const total = report ? report.total : match.demo ? (match.boss15 ?? match.boss14) : null;
+  const team = report?.team || match.demoTeam || 0;
+  const totalRound = current?.number ?? match.max;
   return (
     <section class="card squad-card">
       <div class="card-head">
@@ -69,24 +72,19 @@ export function Squad({ match, review, list }: { match: Match; review?: MatchRev
           <h2>{last || !current ? '最终阵容' : '第 ' + current.number + ' 回合阵容'}</h2>
         </div>
         <div class="squad-head-tags">
-          {report?.share != null && (
-            <span class="tag tag-share">
-              本方伤害占全队 <b>{(100 * report.share).toFixed(1)}%</b>
+          {match.demo && <span class="tag">演示数据</span>}
+          {report?.partial && <span class="tag tag-warn">伤害记录不完整</span>}
+          {total != null && (
+            <span class="tag ok" data-boss-total>
+              第 {totalRound} 回合伤害 {Math.round(total).toLocaleString()}
             </span>
           )}
-          {match.demo ? (
-            <span class="tag">演示数据</span>
-          ) : (
-            current && (
-              <span class="tag">
-                {current.state?.phase === 'battle' ? '抓包 · R' + current.number + ' 开战阵容' : '最近一次开战阵容'}
-              </span>
-            )
-          )}
-          {report?.partial && <span class="tag tag-warn">伤害记录不完整</span>}
-          {report?.total != null && (
-            <span class="tag ok" data-boss-total>
-              第 {current!.number} 回合伤害 {Math.round(report.total).toLocaleString()}
+          {total != null && team > 0 && (
+            <span
+              class="tag tag-share"
+              title={'本方 ' + Math.round(total).toLocaleString() + ' / 全队 ' + Math.round(team).toLocaleString()}
+            >
+              本方伤害占全队 <b>{((100 * total) / team).toFixed(1)}%</b>
             </span>
           )}
         </div>

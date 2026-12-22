@@ -95,6 +95,7 @@ export const examples: Match[] = points
       cover: solo ? undefined : sum(rounds.map((r) => r.cover ?? 0)),
       boss14,
       boss15,
+      demoTeam: solo || max < 14 ? undefined : Math.round((boss15 ?? boss14 ?? 0) / (0.24 + (i % 5) * 0.09)),
       demo: rounds,
     };
   })

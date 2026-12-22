@@ -10,6 +10,8 @@ export interface Unit {
   elite?: boolean;
   gear?: string[];
   damage?: number;
+  /** Fraction of this player's own damage in the round. */
+  share?: number;
   dps?: number;
   combined?: number;
   included?: boolean;
@@ -59,6 +61,7 @@ export interface Match {
   cover?: number;
   leaks?: number;
   demo?: Round[];
+  demoTeam?: number;
   unavailable?: boolean;
   /** 商店出现回合数与买入次数（本地记录） */
   grabs?: Array<{ name: string; av: string; seen: number; grabbed: number }>;
@@ -209,6 +212,7 @@ export function roundDamage(review: MatchReview, row: Round) {
   const duration =
     d.startedAt != null && d.endedAt != null && d.endedAt > d.startedAt ? (d.endedAt - d.startedAt) / 1000 : null;
   const ops = d.operators.filter((o) => o.seat === seat);
+  const own = sum(ops.map((o) => o.damage));
   const used = new Set<(typeof ops)[number]>();
   const placed = row.state?.board ?? [];
   const codes = placed.map((u) => u.c);
@@ -229,15 +233,17 @@ export function roundDamage(review: MatchReview, row: Round) {
     return {
       ...unit,
       damage: hit.damage,
+      share: own > 0 ? hit.damage / own : undefined,
       combined: shared ? copies : undefined,
       dps: duration ? Math.round(hit.damage / duration) : undefined,
     };
   });
   units.sort((a, b) => (b.damage ?? -1) - (a.damage ?? -1));
+  // Ranking and milestone values are lower bounds, so a share needs a measured total for every seat.
   const team =
     review.meta.modeId?.startsWith('mode_multi') &&
     d.players.length === 4 &&
-    d.players.every((p) => p.source === 'settlement' && p.damage != null)
+    d.players.every((p) => (p.source === 'settlement' || p.source === 'reported') && p.damage != null)
       ? sum(d.players.map((p) => p.damage!))
       : 0;
   return {
@@ -246,6 +252,7 @@ export function roundDamage(review: MatchReview, row: Round) {
     partial: false,
     duration,
     total,
+    team,
     share: team > 0 && total != null ? total / team : null,
     source: owner?.source,
   };

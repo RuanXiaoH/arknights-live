@@ -80,6 +80,17 @@ assert.equal(analyze().extra[0].damage,10);
   const one=roundDamage({...solo,damage:[{...split,operators:split.operators.slice(0,1)}]},twins).units;
   assert.deepEqual(one.map(u=>[u.name,u.damage,u.included]),[['b',200,undefined],['a',undefined,undefined],['c',undefined,undefined]]);
 }
+{
+  // 占全队比例：四个座位都有实测总伤害才显示；榜单与里程碑只是下限，单人局不显示。
+  const seats=(...source)=>source.map((s,i)=>({seat:i+1,source:s,damage:s==='pending'?null:[210,390,200,200][i]}));
+  const share=(meta,players)=>roundDamage({meta,damage:[{...dmg,players}]},boss).share;
+  const multi={modeId:'mode_multi_normal',mySeat:1};
+  assert.equal(share(multi,seats('settlement','settlement','settlement','settlement')),0.21);
+  assert.equal(share(multi,seats('reported','reported','reported','reported')),0.21);
+  assert.equal(share(multi,seats('reported','ranking','reported','reported')),null);
+  assert.equal(share(multi,seats('reported','reported','reported','pending')),null);
+  assert.equal(share({...multi,modeId:'mode_single_19'},seats('reported','reported','reported','reported')),null);
+}
 dmg.endedAt=null;
 assert.equal(analyze().units[0].dps,undefined);
 dmg.players[0].source='milestone';

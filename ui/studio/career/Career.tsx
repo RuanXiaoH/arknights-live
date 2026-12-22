@@ -87,7 +87,7 @@ function useHistory(records: RecordSummary[], rescan: number) {
 }
 export function Career({ active, saved, rescan, companion: l, records, guideRequest, onReplay }: Props) {
   const [cloud, setCloud] = useState<SklandGarrisonSummary | null>(null);
-  const [scope, setScope] = useState('local');
+  const [scope, setScope] = useState('both');
   const initial = l.prefs.start === '攻略中心' && !window.api?.guideUrl ? '总览' : l.prefs.start;
   const [notice, setNotice] = useState('');
   const handled = useRef('');
@@ -119,14 +119,12 @@ export function Career({ active, saved, rescan, companion: l, records, guideRequ
   }, [guideRequest, showGuide]);
   const all = useMemo(() => {
     if (examples) return examples;
+    // Without synced Skland data every scope falls back to local records.
     if (!cloud || scope === 'local') return matches;
     if (scope === 'cloud') return withOfficial([], cloud.recent);
     // Hold back unpaired summaries while their corresponding files are being indexed.
     return loading ? matches : withOfficial(matches, cloud.recent);
   }, [examples, matches, scope, cloud, loading]);
-  useEffect(() => {
-    if (!cloud) setScope((prev) => (prev === 'both' || prev === 'cloud' ? 'local' : prev));
-  }, [cloud]);
 
   const filtered = useMemo(
     () =>
@@ -151,7 +149,7 @@ export function Career({ active, saved, rescan, companion: l, records, guideRequ
   }, []);
   function openNew(file: string) {
     setExamples(null);
-    setScope('local');
+    setScope('both');
     setFilters(blank);
     setNotice('');
     visit(file);
@@ -235,7 +233,7 @@ export function Career({ active, saved, rescan, companion: l, records, guideRequ
   }, [active]);
   async function toggleExamples() {
     const next = examples ? null : (await import('./demo')).examples;
-    setScope('local');
+    setScope('both');
     setFilters(blank);
     setSelected('');
     setQuery('');
@@ -244,7 +242,7 @@ export function Career({ active, saved, rescan, companion: l, records, guideRequ
     setPage('总览');
   }
   const wr = rate(shown);
-  const count = Object.values(filters).filter(Boolean).length + Number(scope !== 'local' && !examples);
+  const count = Object.values(filters).filter(Boolean).length + Number(scope !== 'both' && !!cloud && !examples);
   const status =
     l.live?.phase === 'error'
       ? '启动失败'
@@ -344,13 +342,9 @@ export function Career({ active, saved, rescan, companion: l, records, guideRequ
                             setQuery('');
                           }}
                         >
+                          <option value="both">本地 + 森空岛</option>
                           <option value="local">本地记录</option>
-                          {cloud && (
-                            <>
-                              <option value="cloud">森空岛结算</option>
-                              <option value="both">本地 + 森空岛</option>
-                            </>
-                          )}
+                          <option value="cloud">森空岛结算</option>
                         </select>
                       </div>
                     )}
@@ -441,7 +435,7 @@ export function Career({ active, saved, rescan, companion: l, records, guideRequ
                 profile={examples ? null : (cloud?.career ?? null)}
                 season={examples ? '' : (cloud?.seasonName ?? '')}
                 localRounds={examples ? counted.length : counted.filter((m) => m.file && !m.unavailable).length}
-                mixed={scope === 'both'}
+                mixed={scope === 'both' && !!cloud && !examples}
                 rows={counted}
                 current={filters.strategy}
                 open={visit}

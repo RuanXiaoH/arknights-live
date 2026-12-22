@@ -579,16 +579,12 @@ export function Detail({ match: m, review, replay, guide, dev, error }: Props) {
         </div>
       </header>
       {error && <p class="tag tag-warn">{error}</p>}
-      {m.official && (
+      {!m.file && m.official && (
         <section class="card official-card">
           <div class="card-head">
             <div class="card-title-group">
               <h2>森空岛 · 结算</h2>
             </div>
-            <span class="tag">
-              {m.official.strategyName} · {m.official.difficultyLabel}
-            </span>
-            <span>消费 {m.official.coinCost ?? '—'} G</span>
           </div>
           <div class="squad-cov-group">
             {m.official.bonds.map((b) => (
@@ -598,11 +594,7 @@ export function Detail({ match: m, review, replay, guide, dev, error }: Props) {
               </div>
             ))}
           </div>
-          <p>
-            {m.file
-              ? '已按时间、模式与回合关联，结算层数可能与开战层数不同。'
-              : '未匹配到唯一的本地对局文件，仅提供结算概要。'}
-          </p>
+          <p>未匹配到唯一的本地对局文件，仅提供结算概要。</p>
         </section>
       )}
       {review && <MatchConfig review={review} />}
