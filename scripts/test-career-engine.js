@@ -132,12 +132,48 @@ if(coopSample){
  assert.deepEqual(quiet.map(r=>[r.round,r.summary.leaks,!!r.summary.assistMissing]),[[2,0,false],[6,0,false]]);
  const partial=review.rounds.find(r=>r.round===3);partial.summary.assistMissing=true;
  assert.deepEqual([briefFromReview(review).coopLeaks,briefFromReview(review).cover],[null,null]);
- // 只丢协防开始包时，引擎能从结算包补全；整段协防都丢了才算缺失。
+ // 只丢协防开始包时，引擎能从结算包补全；整段都没有时，本方漏怪仍能从作战结算得到。
  const engine=new LiveEngine(chess,review.meta.mySeat,true);
  const assistFrames=new Set(record.frames.filter(f=>{const before=engine.current.phase;engine.push(f);
   return engine.current.round===1 && (before==='assist'||engine.current.phase==='assist');}));
  const drop=set=>briefFromReview(buildMatchReview({...record,frames:record.frames.filter(f=>!set.has(f))},chess));
  assert(assistFrames.size>1);
- assert.deepEqual([drop(new Set([...assistFrames].slice(0,1))).coopLeaks,drop(assistFrames).coopLeaks],[16,null]);
+ assert.deepEqual([drop(new Set([...assistFrames].slice(0,1))).coopLeaks,drop(assistFrames).coopLeaks],[16,16]);
  console.log('PASS co-op leaks and cover from the assist summary, rounds without assist, missing assist');
 }else console.log('SKIP optional co-op fixture');
+// 公开样例随仓库分发，没有本地录像时也能跑。
+const publicCoop=path.join(__dirname,'fixtures','records','fixture-v3_1-multi-full.jsonl');
+const coopFiles=[coopSample&&path.join(dir,coopSample),fs.existsSync(publicCoop)&&publicCoop].filter(Boolean);
+for(const file of coopFiles){
+ const record=readRecord(file),review=buildMatchReview(record,chess),seat=review.meta.mySeat,full=briefFromReview(review);
+ const normal=review.rounds.filter(r=>!r.isBoss),ownLeaks=normal.reduce((n,r)=>n+r.summary.leaks,0);
+ const engine=new LiveEngine(chess,seat,true),assistOf=new Map();
+ for(const f of record.frames){engine.push(f);if(engine.current.phase==='assist')assistOf.set(f,engine.current.round);}
+ const replay=edit=>{const r=buildMatchReview({...record,frames:record.frames.map(edit).filter(Boolean)},chess);return {r,brief:briefFromReview(r)};};
+ const totals=b=>[b.coopLeaks,b.cover],at=(r,round)=>r.rounds.find(x=>x.round===round).summary;
+ assert.equal(full.coopLeaks,ownLeaks);
+ // 兜怪的人当回合自己都没漏；「自己漏了怪又没有协防明细」因此不影响兜怪数。
+ for(const r of normal)for(const d of r.summary.assist?.defenders??[])assert.equal(r.summary.assist.players[d.seat-1].leaks,0);
+ // 人人漏怪：没有协防阶段，直接扣血。
+ const leaked=normal.find(r=>r.summary.leaks>0).round;
+ const skipped=replay(f=>assistOf.get(f)===leaked?null:f);
+ assert.deepEqual([at(skipped.r,leaked).assist,!!at(skipped.r,leaked).assistMissing],[null,false]);
+ assert.deepEqual(totals(skipped.brief),totals(full));
+ // 协防超时：没有 313，剩下的怪记为超时，已经结清。
+ const covered=normal.find(r=>r.summary.assist?.defenders.some(d=>d.seat===seat&&d.caught>0));
+ const timeout=replay(f=>assistOf.get(f)===covered.round&&[313,367,369].includes(f.msg)?null:f);
+ assert.deepEqual([at(timeout.r,covered.round).assist.status,at(timeout.r,covered.round).assist.pending,!!at(timeout.r,covered.round).assistMissing],['timeout',0,false]);
+ assert.deepEqual(totals(timeout.brief),[full.coopLeaks,full.cover-covered.summary.assist.defenders.find(d=>d.seat===seat).caught]);
+ // 整局没有协防：兜怪是 0，不是未知。座位未知时也一样。
+ const none=replay(f=>assistOf.has(f)?null:f);
+ assert.equal(none.r.assistSummary.rounds,0);
+ assert.deepEqual(totals(none.brief),[ownLeaks,0]);
+ const noSeat=r=>briefFromReview({...r,meta:{...r.meta,mySeat:null}});
+ assert.deepEqual([totals(noSeat(none.r)),totals(noSeat(review))],[[ownLeaks,0],[null,null]]);
+ // 进入过协防但明细解析不出来，仍然不给总数。
+ const broken=replay(f=>assistOf.get(f)!==covered.round?f:f.msg===302?{...f,data:f.data.subarray(0,60)}:[313,367,369].includes(f.msg)?null:f);
+ assert.deepEqual([at(broken.r,covered.round).assist,at(broken.r,covered.round).assistMissing],[null,true]);
+ assert.deepEqual(totals(broken.brief),[null,null]);
+ console.log(`PASS ${path.basename(file).slice(0,24)}: everyone leaked, assist timeout, no assist at all, unknown seat, broken assist`);
+}
+if(!coopFiles.length)console.log('SKIP co-op edge cases: no record');
