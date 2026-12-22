@@ -395,7 +395,7 @@ function OperatorSection({ rows }: { rows: Match[] }) {
         </div>
       )}
       {top(pickList, 'pick', (op) => (
-        <div class="op-wr-row" title={op.name + '\n商店出现 ' + op.seen + ' 回合 · 买下 ' + op.grabbed + ' 次'}>
+        <div class="op-wr-row" title={op.name + '\n商店出现 ' + op.seen + ' 次 · 买下 ' + op.grabbed + ' 次'}>
           <Icon name={op.name} src={avatar(op.av)} size={34} />
           <span class="op-wr-name">{op.name}</span>
           <div class="op-wr-track">
