@@ -102,7 +102,7 @@ export function Squad({ match, review, list }: { match: Match; review?: MatchRev
         </div>
       )}
       {units.some((u) => u.combined) && (
-        <div class="squad-dmg-extra">同一棋子编号的多名干员共用一份伤害记录，合计值只显示一次。</div>
+        <div class="squad-dmg-extra">这几名同名干员只有一份合并的伤害记录，合计值只显示一次。</div>
       )}
       <div class="squad-sub-bar">
         {!!current?.bonds.length && (

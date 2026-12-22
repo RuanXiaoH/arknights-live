@@ -210,20 +210,26 @@ export function roundDamage(review: MatchReview, row: Round) {
     d.startedAt != null && d.endedAt != null && d.endedAt > d.startedAt ? (d.endedAt - d.startedAt) / 1000 : null;
   const ops = d.operators.filter((o) => o.seat === seat);
   const used = new Set<(typeof ops)[number]>();
-  const codes = row.state?.board.map((u) => u.c) ?? [];
+  const placed = row.state?.board ?? [];
+  const codes = placed.map((u) => u.c);
+  // Per-instance records carry the unit id; match those before falling back to the piece code.
+  const exact = placed.map((u) => ops.find((o) => o.unitId != null && o.unitId === u.id && o.chess === u.c));
+  exact.forEach((o) => o && used.add(o));
   const units = row.board.map<Unit>((unit, i) => {
     const code = codes[i];
     if (code == null) return unit;
-    const hit = ops.find((o) => o.chess === code);
-    if (!hit) return unit;
-    if (used.has(hit)) return { ...unit, included: true };
-    used.add(hit);
-    // The engine groups by seat and code, not by physical instance.
+    const same = ops.filter((o) => o.chess === code);
     const copies = codes.filter((c) => c === code).length;
+    // A lone record without a unit id is the server's ranking total for every copy of the piece.
+    const shared = copies > 1 && same.length === 1 && same[0].unitId == null;
+    if (shared && used.has(same[0])) return { ...unit, included: true };
+    const hit = exact[i] ?? same.find((o) => !used.has(o));
+    if (!hit) return unit;
+    used.add(hit);
     return {
       ...unit,
       damage: hit.damage,
-      combined: copies > 1 ? copies : undefined,
+      combined: shared ? copies : undefined,
       dps: duration ? Math.round(hit.damage / duration) : undefined,
     };
   });

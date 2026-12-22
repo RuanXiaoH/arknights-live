@@ -12,8 +12,8 @@ import type { SklandGarrisonSummary, SklandRecordItem } from './skland';
  *   超出接口窗口的历史不会再丢失。这部分无法从别处重建。
  */
 export const careerDbName = 'career.db';
-/** 摘要结构（briefFromReview）变化时递增，旧版本的行视为失效并重新解析。 */
-export const localIndexVersion = 3;
+/** 摘要结构（briefFromReview）或引擎解析结果变化时递增，旧版本的行视为失效并重新解析。 */
+export const localIndexVersion = 4;
 const schemaVersion = 1;
 
 export type LocalIndexEntry = { sig: string; item: LocalHistoryMatchItem };
@@ -92,7 +92,7 @@ export class CareerStore {
     }
   }
 
-  /** 首次启用数据库时，接管旧的 JSON 缓存（生涯摘要、森空岛战绩），之后删除这些文件。 */
+  /** 首次启用数据库时，接管旧的森空岛 JSON 缓存；可重建的生涯摘要 JSON 直接删除。 */
   private migrateFiles(dir: string) {
     const read = (name: string) => {
       const file = path.join(dir, name);
@@ -111,18 +111,8 @@ export class CareerStore {
       if (s?.uid && Array.isArray(s.recent)) this.saveSkland(s);
       fs.rmSync(sky.file, { force: true });
     }
-    for (const name of legacyLocalCaches) {
-      const old = read(name);
-      if (!old) continue;
-      // 只有当前摘要版本的缓存可以直接沿用；旧版本交给统计线程重建。
-      if (name === `career-summary-v${localIndexVersion}.json` && old.data && typeof old.data === 'object')
-        this.putLocal(
-          Object.entries(old.data as Record<string, LocalIndexEntry>).filter(
-            ([file, e]) => e && typeof e.sig === 'string' && e.item?.file === file,
-          ),
-        );
-      fs.rmSync(old.file, { force: true });
-    }
+    // 旧 JSON 摘要都早于当前引擎，不沿用，由统计线程从 .jsonl 重建。
+    for (const name of legacyLocalCaches) fs.rmSync(path.join(dir, name), { force: true });
   }
 
   // ---- 本地抓包摘要 ----

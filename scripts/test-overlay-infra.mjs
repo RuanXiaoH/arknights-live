@@ -19,7 +19,7 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
 const { isFullscreenClient, computeRailPlacement, RAIL_MIN_WIDTH } = require(path.join(root, 'dist/main/overlay-geometry.js'));
 const { OverlayController } = require(path.join(root, 'dist/main/overlay-window.js'));
-const { DEFAULT_OVERLAY_PREFERENCES } = require(path.join(root, 'dist/main/overlay-prefs.js'));
+const { DEFAULT_OVERLAY_PREFERENCES, normalizeOverlayPreferences: normalizeMainPrefs } = require(path.join(root, 'dist/main/overlay-prefs.js'));
 const { resolveBuildFeatures } = require(path.join(root, 'dist/main/features.js'));
 
 // Node 22.17 需启用 NODE_OPTIONS=--experimental-strip-types，Node 24 默认支持。
@@ -29,6 +29,7 @@ const enemyIconMod = await import('../ui/shared/enemy-icon.ts');
 const projMod = await import('../ui/shared/board-projection.ts');
 const routesMod = await import('../ui/shared/routes-solver.ts');
 const { LiveEngine } = require(path.join(root, 'dist/engine/engine.js'));
+const { DamageTracker } = require(path.join(root, 'dist/engine/combat.js'));
 const { loadChessData } = require(path.join(root, 'dist/engine/chess.js'));
 const { readRecord } = require(path.join(root, 'dist/engine/record.js'));
 
@@ -309,13 +310,23 @@ test('OverlayController: 默认 forward 穿透、无 Alt 误触、F8/F9/F10/Esc 
     bottomRight: { x: 0.89, y: 0.66 },
     bottomLeft: { x: 0.25, y: 0.66 },
   };
-  ctrl.setPreferences({ themeOverride: 'hud', opacity: 0.85, readyBoardQuad: customReadyQuad });
+  ctrl.setPreferences({
+    themeOverride: 'hud',
+    opacity: 0.85,
+    readyBoardQuad: customReadyQuad,
+    scaleOverrides: { prep: { enemy: 0.8 }, boss_combat: { boss_damage: 0.85 } },
+  });
   assert.equal(ctrl.getPreferences().themeOverride, 'hybrid', '悬浮窗风格应固定为 A/B 混合');
   assert.equal(ctrl.getPreferences().opacity, 0.85);
   assert.deepEqual(ctrl.getPreferences().readyBoardQuad, customReadyQuad);
+  assert.deepEqual(ctrl.getPreferences().scaleOverrides, { prep: { enemy: 0.8 }, boss_combat: { boss_damage: 0.85 } });
+  // 单独复位某个挂件缩放（移除键）后不得残留旧值
+  ctrl.setPreferences({ scaleOverrides: { boss_combat: { boss_damage: 0.85 } } });
+  assert.deepEqual(ctrl.getPreferences().scaleOverrides, { boss_combat: { boss_damage: 0.85 } }, '清空单个挂件缩放后不得回弹旧值');
   assert.ok(fs.existsSync(prefsFile));
   ctrl.resetLayout();
   assert.deepEqual(ctrl.getPreferences().positionOverrides, {});
+  assert.deepEqual(ctrl.getPreferences().scaleOverrides, {}, '重置布局时应清空所有单挂件缩放覆写');
   assert.deepEqual(ctrl.getPreferences().boardQuad, DEFAULT_OVERLAY_PREFERENCES.boardQuad);
   assert.equal(ctrl.getPreferences().readyBoardQuad, null, '重置布局时应清空手动准备态校准，回归自动透视推导');
 
@@ -904,7 +915,7 @@ test('BanPool 赛前整块展示红线 + 胶囊/侧栏自定义滚动条与防�
     assert.match(css, /\*::-webkit-scrollbar-thumb\s*\{/, `${label} 必须声明深色半透明滚动条滑块`);
   }
   const drawer = cssBlock(overlayCss, '.ov-top-drawer');
-  const drawerMaxVh = Number(drawer.match(/max-height\s*:\s*([\d.]+)vh/)?.[1] ?? 0);
+  const drawerMaxVh = Number(drawer.match(/max-height\s*:\s*(?:calc\()?\s*([\d.]+)vh/)?.[1] ?? 0);
   assert.ok(drawerMaxVh >= 90, `全屏右上胶囊 max-height 应 ≥ 90vh 以避免展开时出现滚动条，当前 ${drawerMaxVh}vh`);
   assert.match(cssBlock(overlayCss, '.ov-top-drawer-body .lr-assist-section'), /overflow-y\s*:\s*visible/, '全屏胶囊内协防区块不得出现嵌套滚动条');
   assert.match(cssBlock(railCss, '.rail-body .lr-assist-section'), /overflow-y\s*:\s*visible/, '窗口侧栏内协防区块不得出现嵌套滚动条');
@@ -1106,6 +1117,194 @@ test('enemy-icon-fallback: 图标缺失防塌陷占位简称与 _2 回退回调'
   const overlayCss = fs.readFileSync(path.join(root, 'ui/overlay/overlay.css'), 'utf8');
   assert.match(overlayCss, /\.ov-plan-pill\s*\{[^}]*min-width\s*:/, '.ov-plan-pill 必须声明 min-width 防止图标缺失时塌陷叠字');
   assert.match(overlayCss, /\.ov-icon-fallback\s*\{/, 'overlay.css 必须声明 .ov-icon-fallback 占位样式');
+});
+
+test('fullscreen-top-bar: 解锁与 4 角校准态自动收起长抽屉为贴顶单行条，不遮挡棋盘右上角点', () => {
+  const resolveMode = phaseMod.resolveFullscreenTopBarMode;
+  assert.equal(resolveMode({ drawerOpen: false, unlocked: false, calibrating: false }), 'tab');
+  assert.equal(resolveMode({ drawerOpen: true, unlocked: false, calibrating: false }), 'drawer');
+  // 即使进入解锁/校准前抽屉仍为展开态，也必须立刻切为贴顶单行条而非长抽屉
+  assert.equal(resolveMode({ drawerOpen: true, unlocked: true, calibrating: false }), 'edit_bar');
+  assert.equal(resolveMode({ drawerOpen: false, unlocked: true, calibrating: false }), 'edit_bar');
+  assert.equal(resolveMode({ drawerOpen: true, unlocked: true, calibrating: true }), 'calib_bar');
+  assert.equal(resolveMode({ drawerOpen: false, unlocked: true, calibrating: true }), 'calib_bar');
+  assert.equal(resolveMode({ drawerOpen: true, unlocked: false, calibrating: true }), 'calib_bar');
+
+  const overlayCss = fs.readFileSync(path.join(root, 'ui/overlay/overlay.css'), 'utf8');
+  assert.match(overlayCss, /\.ov-top-edit-bar\s*\{[^}]*top:\s*0/, '.ov-top-edit-bar 必须贴顶定位以避开棋盘右上校准角点');
+  assert.match(overlayCss, /\.ov-top-edit-bar\.is-dimmed\s*\{[^}]*pointer-events:\s*none/, '拖拽校准角点时贴顶条应支持穿透淡出');
+});
+
+test('boss-damage-shared-coords (REQ-029): Boss 作战期 / R15 休整滞留 / 赛后滞留共用 boss_combat 坐标与缩放', () => {
+  assert.equal(phaseMod.resolveWidgetOverridePhase('boss_combat', 'boss_damage'), 'boss_combat');
+  assert.equal(phaseMod.resolveWidgetOverridePhase('boss_prep', 'boss_damage'), 'boss_combat');
+  assert.equal(phaseMod.resolveWidgetOverridePhase('idle', 'boss_damage'), 'boss_combat');
+  assert.equal(phaseMod.resolveWidgetOverridePhase('boss_prep', 'boss_predict'), 'boss_prep');
+  assert.equal(phaseMod.resolveWidgetOverridePhase('prep', 'enemy'), 'prep');
+
+  const prefs = phaseMod.normalizeOverlayPreferences({
+    positionOverrides: { boss_combat: { boss_damage: { x: 14.5, y: 22.25 } } },
+    scaleOverrides: { boss_combat: { boss_damage: 0.82 } },
+  });
+  const combatLay = phaseMod.computePhaseLayout('boss_combat', prefs);
+  const prepLay = phaseMod.computePhaseLayout('boss_prep', prefs);
+  const idleLay = phaseMod.computePhaseLayout('idle', prefs);
+
+  for (const [name, lay] of [['boss_combat', combatLay], ['boss_prep', prepLay], ['idle', idleLay]]) {
+    assert.equal(lay.boss_damage.anchor.left, 14.5, `${name} 应共用 boss_combat.boss_damage 的 left`);
+    assert.equal(lay.boss_damage.anchor.top, 22.25, `${name} 应共用 boss_combat.boss_damage 的 top`);
+    assert.equal(lay.boss_damage.scale, 0.82, `${name} 应共用 boss_combat.boss_damage 的 scale`);
+  }
+
+  // 历史配置兼容：仅存在 boss_prep.boss_damage 时自动迁移至 boss_combat，并保留 boss_prep.boss_predict
+  const legacyRaw = {
+    positionOverrides: {
+      boss_prep: { boss_damage: { x: 11, y: 26 }, boss_predict: { x: 9, y: 18 } },
+    },
+    scaleOverrides: {
+      boss_prep: { boss_damage: 0.78, boss_predict: 0.9 },
+    },
+  };
+  for (const [label, fn] of [['ui', phaseMod.normalizeOverlayPreferences], ['main', normalizeMainPrefs]]) {
+    const migrated = fn(legacyRaw);
+    assert.deepEqual(migrated.positionOverrides.boss_combat?.boss_damage, { x: 11, y: 26 }, `${label} 应迁移旧 boss_prep.boss_damage 坐标`);
+    assert.equal(migrated.positionOverrides.boss_prep?.boss_damage, undefined, `${label} 迁移后应清理旧 boss_prep.boss_damage`);
+    assert.deepEqual(migrated.positionOverrides.boss_prep?.boss_predict, { x: 9, y: 18 }, `${label} 不得误删 boss_prep.boss_predict`);
+    assert.equal(migrated.scaleOverrides.boss_combat?.boss_damage, 0.78, `${label} 应迁移旧 boss_prep.boss_damage 缩放`);
+    assert.equal(migrated.scaleOverrides.boss_prep?.boss_damage, undefined);
+    assert.equal(migrated.scaleOverrides.boss_prep?.boss_predict, 0.9);
+  }
+});
+
+test('overlay-auto-scale & scaleOverrides (REQ-030): 自动适配层、原点/手柄方位、缩放归一化与防双重缩放', () => {
+  // 自动适配倍率（1920×1080 基准，范围 0.65..1.25）
+  assert.equal(phaseMod.computeAutoScale(1920, 1080), 1);
+  assert.equal(phaseMod.computeAutoScale(1536, 864), 0.8);
+  assert.ok(Math.abs(phaseMod.computeAutoScale(1280, 720) - (1280 / 1920)) < 1e-3);
+  assert.equal(phaseMod.computeAutoScale(960, 540), 0.65, '超小窗应夹紧到下限 0.65');
+  assert.equal(phaseMod.computeAutoScale(2560, 1440), 1.25, '高分屏应夹紧到上限 1.25');
+  assert.equal(phaseMod.computeAutoScale(2560, 1080), 1, '21:9 带鱼屏应按高度基准保持 1.0');
+  assert.equal(phaseMod.computeAutoScale(0, 0), 1, '非法尺寸应回退 1.0');
+
+  // 缩放原点与对角拖拽手柄映射
+  assert.equal(phaseMod.resolveScaleOrigin({ top: 1.4, left: 0.9, width: 22.5 }), 'top left');
+  assert.equal(phaseMod.resolveResizeHandleCorner('top left'), 'br');
+  assert.equal(phaseMod.resolveScaleOrigin({ top: 39.5, right: 1.2, width: 21.5 }), 'top right');
+  assert.equal(phaseMod.resolveResizeHandleCorner('top right'), 'bl');
+  assert.equal(phaseMod.resolveScaleOrigin({ bottom: 1.4, left: 5.55, width: 62.1 }), 'bottom left');
+  assert.equal(phaseMod.resolveResizeHandleCorner('bottom left'), 'tr');
+  assert.equal(phaseMod.resolveScaleOrigin({ bottom: 38, right: 11.5, width: 35 }), 'bottom right');
+  assert.equal(phaseMod.resolveResizeHandleCorner('bottom right'), 'tl');
+  assert.equal(phaseMod.resolveScaleOrigin({ bottom: 1.6, left: 50, centerX: true, width: 60 }), 'bottom center');
+  assert.equal(phaseMod.resolveResizeHandleCorner('bottom center'), 'tr');
+
+  // 缩放夹紧与 1.0 清理（双端归一化一致）
+  const rawScales = {
+    scaleOverrides: {
+      prep: { enemy: 0.2, sim: 2.8 },
+      combat: { enemy: 1.001 },
+      prematch: { ban_pool: 0.85 },
+    },
+  };
+  for (const [label, fn] of [['ui', phaseMod.normalizeOverlayPreferences], ['main', normalizeMainPrefs]]) {
+    const clean = fn(rawScales);
+    assert.equal(clean.scaleOverrides.prep?.enemy, 0.6, `${label} 缩放下限应夹紧到 0.6`);
+    assert.equal(clean.scaleOverrides.prep?.sim, 1.5, `${label} 缩放上限应夹紧到 1.5`);
+    assert.equal(clean.scaleOverrides.combat, undefined, `${label} 接近 1.0 的缩放项应被省略`);
+    assert.equal(clean.scaleOverrides.prematch?.ban_pool, 0.85);
+  }
+
+  // 防双重缩放静态守卫：Ban 窗固定 --u: 19.2px，顶栏抽屉与气泡接入 --ov-auto-scale
+  const overlayCss = fs.readFileSync(path.join(root, 'ui/overlay/overlay.css'), 'utf8');
+  assert.match(overlayCss, /\.ov-ban-card\s*\{[^}]*--u:\s*19\.2px/, 'Ban 窗应使用 1080p 基准 --u: 19.2px 避免与自动适配层双重缩放');
+  assert.match(overlayCss, /\.ov-top-drawer\s*\{[^}]*transform:\s*scale\(var\(--ov-auto-scale,\s*1\)\)/, '右上胶囊抽屉应接入自动适配层缩放');
+  assert.match(overlayCss, /\.ov-top-bar-root\s+\.bp-popover\s*\{[^}]*var\(--ov-auto-scale,\s*1\)/, '右上胶囊 Ban 浮卡应随自动适配层同步偏移与缩放');
+});
+
+test('damage-tracker-duplicate-operators: 场上多名相同干员按实例独立统计且不与榜单重复放大', () => {
+  const chess = loadChessData(root);
+  const sampleChess = [...chess.charIds.keys()].find((id) => !chess.charIds.get(id).includes('diy'));
+  assert.ok(sampleChess != null);
+
+  // 构造最小 rememberTeam 缓冲区：seat 1 拥有 2 只同棋子不同实体(501/502)，seat 2 拥有 2 只同棋子不同实体(601/602)
+  const buildTeamBuf = (entries) => {
+    const chunks = [];
+    const players = [];
+    let off = 0;
+    for (const [seat, uids] of entries) {
+      const shelf = off;
+      const head = Buffer.alloc(4);
+      head[0] = 0; // 0 shelf items
+      head.writeUInt16BE(uids.length, 2);
+      chunks.push(head);
+      off += 4;
+      for (const uid of uids) {
+        const rec = Buffer.alloc(11);
+        rec.writeUInt32BE(uid, 0);
+        rec.writeUInt16BE(0, 4); // 0 equips
+        rec.writeUInt16BE(sampleChess, 6);
+        chunks.push(rec);
+        off += 11;
+      }
+      players.push({ seat, shelf });
+    }
+    return { buf: Buffer.concat(chunks), players };
+  };
+
+  const dt = new DamageTracker(chess);
+  const { buf, players } = buildTeamBuf([[1, [501, 502]], [2, [601, 602]]]);
+  dt.rememberTeam(buf, players);
+  dt.ensure(14, 1000, true);
+
+  // 1) seat 1 两只相同干员先后上报 op=3：必须各自独立条目，不能合并
+  dt.apply(14, { seq: 1, sender: 1, duration: null, actions: [{ op: 3, params: [500000, 501, 1, 1] }] }, false, 1100);
+  dt.apply(14, { seq: 2, sender: 1, duration: null, actions: [{ op: 3, params: [300000, 502, 1, 1] }] }, false, 1200);
+  const r14 = dt.rounds[0];
+  const s1Ops = r14.operators.filter((o) => o.seat === 1);
+  assert.equal(s1Ops.length, 2, '同座位两只相同干员应拆成 2 条独立统计');
+  assert.deepEqual(s1Ops.map((o) => [o.unitId, o.damage]), [[501, 500000], [502, 300000]]);
+  assert.equal(r14.players.find((p) => p.seat === 1).damage, 800000);
+
+  // 2) 随后服务端 op=20 推送单条汇总榜单 (seat 1, sampleChess, 800000)：不得新建第 3 条，也不得把 501 改写为 800000 导致重复放大
+  dt.apply(14, { seq: 1, sender: null, duration: 100, actions: [{ op: 20, params: [1, sampleChess, 800000] }] }, true, 1300);
+  const s1AfterTop = r14.operators.filter((o) => o.seat === 1);
+  assert.equal(s1AfterTop.length, 2);
+  assert.deepEqual(s1AfterTop.map((o) => [o.unitId, o.damage]), [[501, 500000], [502, 300000]]);
+  assert.equal(r14.players.find((p) => p.seat === 1).damage, 800000);
+
+  // 3) 中途入局：op=20 先到 (seat 2, 900000)，再收到 601 (400000) 和 602 (200000)
+  dt.apply(14, { seq: 2, sender: null, duration: 100, actions: [{ op: 20, params: [2, sampleChess, 900000] }] }, true, 1400);
+  dt.apply(14, { seq: 1, sender: 2, duration: null, actions: [{ op: 3, params: [400000, 601, 1, 2] }] }, false, 1500);
+  dt.apply(14, { seq: 2, sender: 2, duration: null, actions: [{ op: 3, params: [200000, 602, 1, 2] }] }, false, 1600);
+  const s2Ops = r14.operators.filter((o) => o.seat === 2);
+  assert.equal(s2Ops.length, 2);
+  assert.deepEqual(s2Ops.map((o) => [o.unitId, o.damage]), [[601, 400000], [602, 200000]]);
+  assert.equal(r14.players.find((p) => p.seat === 2).damage, 900000, '座位总伤仍应保留 op=20 榜单下限');
+
+  // 4) 对面半场未观测到 op=3 的 seat 3，若同包 op=20 出现两只相同干员同时进前 3，应保留为两条独立榜单记录
+  dt.apply(14, {
+    seq: 3,
+    sender: null,
+    duration: 100,
+    actions: [{ op: 20, params: [3, sampleChess, 600000, 3, sampleChess, 350000] }],
+  }, true, 1700);
+  const s3Ops = r14.operators.filter((o) => o.seat === 3);
+  assert.equal(s3Ops.length, 2);
+  assert.deepEqual(s3Ops.map((o) => o.damage), [600000, 350000]);
+  assert.equal(r14.players.find((p) => p.seat === 3).damage, 950000);
+});
+
+test('operator-avatars-coverage: 全量自选干员（含莫菲丝/罗兰/初旬）均有离线头像', () => {
+  const names = JSON.parse(fs.readFileSync(path.join(root, 'data/char-names.zh_CN.json'), 'utf8'));
+  const avDir = path.join(root, 'assets/operator-avatars');
+  const missing = [];
+  for (const charId of Object.keys(names)) {
+    const file = path.join(avDir, `${charId}.png`);
+    if (!fs.existsSync(file) || fs.statSync(file).size < 100) {
+      missing.push(`${charId}(${names[charId]})`);
+    }
+  }
+  assert.deepEqual(missing, [], `缺少干员头像：${missing.join(', ')}`);
 });
 
 console.log(`\n全部通过：${passed} / ${passed}`);

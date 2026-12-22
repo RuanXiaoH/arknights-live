@@ -21,13 +21,19 @@ try {
   fs.writeFileSync(path.join(tmp, 'skland-garrison-cache.json'),
     JSON.stringify(summary('u1', 's1', [rec('a', 1000, true), rec('b', 2000, false)], '2026-12-01T00:00:00Z')));
   const file = path.join(tmp, 'x.jsonl');
-  fs.writeFileSync(path.join(tmp, `career-summary-v${localIndexVersion}.json`),
-    JSON.stringify({ [file]: { sig: '1:2', item: { file, name: 'x' } }, bad: { sig: 1 } }));
+  fs.writeFileSync(path.join(tmp, 'career-summary-v3.json'),
+    JSON.stringify({ [file]: { sig: '1:2', item: { file, name: 'x' } } }));
   fs.writeFileSync(path.join(tmp, 'career-summary-v2.json'), '{}');
   let store = new CareerStore(tmp, { migrateFiles: true });
-  for (const n of ['skland-garrison-cache.json', 'career-summary-v2.json', `career-summary-v${localIndexVersion}.json`])
+  for (const n of ['skland-garrison-cache.json', 'career-summary-v2.json', 'career-summary-v3.json'])
     assert.equal(fs.existsSync(path.join(tmp, n)), false, n);
-  assert.deepEqual(Object.keys(store.localIndex()), [file]);
+  assert.deepEqual(store.localIndex(), {}, '旧引擎的摘要不沿用');
+  store.putLocal([[file, { sig: '1:2', item: { file, name: 'x' } }]]);
+  const { DatabaseSync } = require('node:sqlite');
+  const raw = new DatabaseSync(store.file);
+  raw.prepare('INSERT INTO local_index (file, sig, version, item) VALUES (?, ?, ?, ?)').run('old.jsonl', '1:1', localIndexVersion - 1, '{}');
+  raw.close();
+  assert.deepEqual(Object.keys(store.localIndex()), [file], '旧版本的行视为失效');
   let h = store.sklandHistory('u1');
   assert.deepEqual(h.recent.map((r) => r.id), ['b', 'a']);
   assert.equal(h.wins, 1);

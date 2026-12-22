@@ -149,6 +149,10 @@ export function Companion(props: CompanionProps) {
     listening &&
     live?.phase === 'starting' &&
     Boolean(live?.message && /(?:管理员授权|用户账户控制|盾牌|启动较慢)/.test(live.message));
+  const isLiveProxyWarn =
+    listening &&
+    live?.phase === 'waiting' &&
+    Boolean(live?.message && /(?:回环抓包未就绪|未识别到卫戍明文协议|暂未捕获对局数据)/.test(live.message));
 
   const statusBadge = listening
     ? live?.phase === 'playing'
@@ -341,17 +345,17 @@ export function Companion(props: CompanionProps) {
         )}
         {live?.message && (
           <div
-            class={`st-live-msg ${isLiveError ? 'is-err' : isLiveWaitingAuth ? 'is-warn' : ''}`}
+            class={`st-live-msg ${isLiveError ? 'is-err' : isLiveWaitingAuth || isLiveProxyWarn ? 'is-warn' : ''}`}
             role={isLiveError ? 'alert' : undefined}
           >
             {live.message}
             {live.video?.file ? ' · 录像中' : ''}
-            {isLiveError && (
+            {(isLiveError || isLiveProxyWarn) && (
               <>
                 {' '}
                 <button
                   class="st-link"
-                  style={{ color: '#fecaca', textDecoration: 'underline' }}
+                  style={{ color: isLiveError ? '#fecaca' : '#fde68a', textDecoration: 'underline' }}
                   onClick={onOpenLogsDir}
                   title="打开运行日志目录，便于发回日志排查问题"
                 >

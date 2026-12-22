@@ -68,6 +68,18 @@ assert.equal(analyze().units[0].combined,2);
 assert.equal(analyze().units[0].dps,100);
 assert.equal(analyze().units.reduce((sum,u)=>sum+(u.damage??0),0),200);
 assert.equal(analyze().extra[0].damage,10);
+{
+  // 0.2.7 起同名干员按实体编号各有一条记录：逐只对应，不再合计，也不掉进「另计伤害」。
+  const twins={number:15,state:{board:[{id:7,c:115},{id:9,c:115},{id:4,c:101}]},board:[{name:'a'},{name:'b'},{name:'c'}]};
+  const split={...dmg,operators:[{seat:1,chess:115,unitId:9,damage:200},{seat:1,chess:115,unitId:7,damage:150},{seat:1,chess:101,unitId:null,damage:30}]};
+  const got=roundDamage({...solo,damage:[split]},twins);
+  assert.deepEqual(got.units.map(u=>[u.name,u.damage,u.combined,u.included]),
+    [['b',200,undefined,undefined],['a',150,undefined,undefined],['c',30,undefined,undefined]]);
+  assert.equal(got.extra.length,0);
+  // 只有一只造成过伤害时，另一只留空，不标「已合计」。
+  const one=roundDamage({...solo,damage:[{...split,operators:split.operators.slice(0,1)}]},twins).units;
+  assert.deepEqual(one.map(u=>[u.name,u.damage,u.included]),[['b',200,undefined],['a',undefined,undefined],['c',undefined,undefined]]);
+}
 dmg.endedAt=null;
 assert.equal(analyze().units[0].dps,undefined);
 dmg.players[0].source='milestone';
