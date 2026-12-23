@@ -10,7 +10,7 @@
 
 | 目录 | 内容 | 来源 | 同步/拉取脚本 |
 |---|---|---|---|
-| `assets/operator-avatars/` | 全量干员头像（120×120 PNG） | [MaaAssistantArknights](https://github.com/MaaAssistantArknights/MaaAssistantArknights) (`resource/template/avatar`)；游戏美术归上海鹰角网络所有 | `scripts/sync-assets.js` |
+| `assets/operator-avatars/` | 全量干员头像（120×120 PNG） | [MaaAssistantArknights](https://github.com/MaaAssistantArknights/MaaAssistantArknights) (`resource/template/avatar`)；其中医疗形态阿米娅 `char_1037_amiya3.png` 取自 stronghold_stats；游戏美术归上海鹰角网络所有 | `scripts/sync-assets.js` |
 | `assets/equipment-icons/` | 卫戍协议装备图标（164×164 PNG，按中文名索引） | 社区整理资源（本地目录 `STRONGHOLD_RECORDER_ROOT/resources/equipment-icons`）；游戏美术归上海鹰角网络所有 | `scripts/sync-assets.js` |
 | `assets/enemy-icons/` | 卫戍协议敌人与首领图标（158×158 PNG） | [yuanyan3060/ArknightsGameResource](https://github.com/yuanyan3060/ArknightsGameResource) (`enemy/`，经 jsDelivr 拉取)；游戏美术归上海鹰角网络所有 | `scripts/fetch-enemy-icons.js` |
 | `assets/covenant-icons/` | 卫戍协议盟约图标（PNG） | [PRTS Wiki](https://prts.wiki) (`media.prts.wiki`)；游戏美术归上海鹰角网络所有 | `scripts/fetch-covenant-icons.js` |

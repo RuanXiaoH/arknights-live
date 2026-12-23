@@ -1388,7 +1388,8 @@ test('operator-avatars-coverage: 全量自选干员（含莫菲丝/罗兰/初旬
   const names = JSON.parse(fs.readFileSync(path.join(root, 'data/char-names.zh_CN.json'), 'utf8'));
   const avDir = path.join(root, 'assets/operator-avatars');
   const missing = [];
-  for (const charId of Object.keys(names)) {
+  // 阿米娅在卫戍协议里是医疗形态，不在通用名单里
+  for (const charId of [...Object.keys(names), 'char_1037_amiya3']) {
     const file = path.join(avDir, `${charId}.png`);
     if (!fs.existsSync(file) || fs.statSync(file).size < 100) {
       missing.push(`${charId}(${names[charId]})`);
