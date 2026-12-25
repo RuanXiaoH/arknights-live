@@ -172,7 +172,7 @@ const last = () => messages.filter(m => m.topic === 'frame').at(-1).payload;
     constructor(opts) { super(opts); if (!createdWin) createdWin = this; }
   }
   loadMocked('dist/main/main.js', {
-    electron: { app: { disableHardwareAcceleration() {}, whenReady: () => Promise.resolve(), on() {}, getPath: () => require('node:os').tmpdir(), quit() {} },
+    electron: { app: { disableHardwareAcceleration() {}, whenReady: () => Promise.resolve(), on() {}, once() {}, getPath: () => require('node:os').tmpdir(), quit() {} },
       BrowserWindow: TrackedWindow, Tray: FakeTray, Menu: { buildFromTemplate: (t) => t },
       nativeImage: { createEmpty: () => ({ isEmpty: () => true, resize: () => ({}) }), createFromPath: () => ({ isEmpty: () => true, resize: () => ({}) }) },
       screen: { getPrimaryDisplay: () => ({ workArea: { x:0, y:0, width: 1320, height: 960 } }), getDisplayMatching: () => ({workArea:{x:0,y:0,width:1320,height:960}}) },
@@ -404,6 +404,7 @@ const last = () => messages.filter(m => m.topic === 'frame').at(-1).payload;
         disableHardwareAcceleration() {},
         whenReady: () => Promise.resolve(),
         on() {},
+        once() {},
         getPath: () => require('node:os').tmpdir(),
         quit() { uQuitCalls++; },
       },

@@ -943,7 +943,7 @@ app.whenReady().then(() => {
   const resume = () => health.setSuspended(false);
   powerMonitor?.on('suspend', suspend);
   powerMonitor?.on('resume', resume);
-  app.once('will-quit', () => {
+  app.once?.('will-quit', () => {
     clearInterval(heartbeat);
     powerMonitor?.off('suspend', suspend);
     powerMonitor?.off('resume', resume);
