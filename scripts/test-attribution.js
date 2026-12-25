@@ -630,4 +630,103 @@ if (!hasArchive) {
   assert.equal(attrUrsus.totalResidual, 0, '怒潮凛冬乌萨斯局应严格 0 残差');
 }
 
+// 重点断言 10：同一局断线重连（s2c:300 内嵌 302）不清空归因，来源与不断线时一致
+{
+  const { parseChessSyncTail, parseGamePhase } = require('../dist/engine/parsers');
+  for (const name of ['fixture-v3_1_1-multi-full', 'fixture-v3_1_1-single-full']) {
+    const rec = readRecord(resolveFixtureRecord(`${name}.jsonl`));
+    const { frames } = rec;
+    const data = resolveChessData(latest, rec);
+    const seat = detectSeat(frames);
+    const first = frames.find((f) => f.dir === 's2c' && f.msg === 300);
+    const tail = parseChessSyncTail(first.data, new Set(Object.keys(data.enemyPool.types)));
+    const off = tail.byteOffset - first.data.byteOffset;
+    // 重连时服务器不单独发 302，而是把它嵌在重发的 300 里
+    const reconnect = (f, seed) => {
+      const head = Buffer.from(first.data.subarray(0, off));
+      if (seed) head[seedAt] ^= 0xff;
+      return { ...f, msg: 300, data: Buffer.concat([head, f.data, first.data.subarray(off + tail.length)]) };
+    };
+    let seedAt = 0;
+    for (let i = 0; i < 4; i++) seedAt += 2 + first.data.readUInt16BE(seedAt);
+    const syncAt = (round, phase) => {
+      const i = frames.findIndex((f) => {
+        const p = f.dir === 's2c' && f.msg === 302 ? parseGamePhase(f.data) : null;
+        return p?.round === round && p.phase === phase;
+      });
+      assert(i > 0, `${name} 应有 R${round} ${phase} 的 302`);
+      return i;
+    };
+    /** 返回收到第 mark 帧后与终局的归因快照。 */
+    const run = (list, mark) => {
+      const eng = new LiveEngine(data, seat ?? 4, seat !== null);
+      let at = null;
+      for (const f of list) {
+        eng.push(f);
+        if (f === mark) at = structuredClone(eng.current.covenantAttribution);
+      }
+      return { at, end: eng.current.covenantAttribution };
+    };
+    const full = run(frames).end;
+
+    for (const [round, phase] of [[5, 'prep'], [9, 'battle'], [14, 'prep'], [15, 'battle']]) {
+      const i = syncAt(round, phase);
+      const list = frames.slice();
+      list[i] = reconnect(frames[i]);
+      assert.deepEqual(run(list).end, full, `${name} R${round} ${phase} 重连后归因应与不断线一致`);
+    }
+
+    // 掉线跨过整个休整，重连时已在下一场战斗：重连前的来源保留，重连后的归因不受上一场战斗影响
+    for (const round of [8, 13]) {
+      const i = syncAt(round, 'battle');
+      const j = syncAt(round + 1, 'battle');
+      const back = reconnect(frames[j]);
+      const skipped = run([...frames.slice(0, i + 1), back, ...frames.slice(j + 1)], back);
+      const normal = run(frames, frames[j]);
+      const gained = ({ at, end }) => end.bonds.flatMap((b) => b.sources.map((x) => {
+        const before = at.bonds.find((y) => y.bondId === b.bondId)?.sources.find((y) => y.key === x.key)?.stacks ?? 0;
+        return `${b.name}·${x.name}·${x.key} +${x.stacks - before}`;
+      })).filter((x) => !x.endsWith(' +0')).sort();
+      assert.deepEqual(gained(skipped), gained(normal), `${name} R${round}→R${round + 1} 重连后的来源应与不断线一致`);
+      for (const b of skipped.end.bonds) {
+        assert.equal(b.baseline, 0, `${name} ${b.name} 重连不应产生 baseline`);
+        assert.equal(b.sources.reduce((n, x) => n + x.stacks, 0), b.total);
+        assert.equal(b.total, full.bonds.find((x) => x.bondId === b.bondId).total);
+      }
+    }
+
+    // 种子不同就是另一局，仍然从头开始记
+    const k = syncAt(9, 'battle');
+    const other = run([...frames.slice(0, k), reconnect(frames[k], true)]).end;
+    assert(other.bonds.some((b) => b.baseline > 0) && other.bonds.every((b) => b.sources.length === 0));
+  }
+}
+
+// 重点断言 11：开战前最后一次换位没赶上时，休整结束的叠层按服务器实际站位归因
+{
+  const { parseGamePhase } = require('../dist/engine/parsers');
+  const rec = readRecord(resolveFixtureRecord('fixture-v3_1_1-single-full.jsonl'));
+  const { frames } = rec;
+  const data = resolveChessData(latest, rec);
+  const seat = detectSeat(frames);
+  const run = (list) => {
+    const eng = new LiveEngine(data, seat ?? 4, seat !== null);
+    for (const f of list) eng.push(f);
+    return eng.current.covenantAttribution;
+  };
+  const full = run(frames);
+  for (const round of [7, 12]) {
+    const start = frames.findIndex((f) => {
+      const p = f.dir === 's2c' && f.msg === 302 ? parseGamePhase(f.data) : null;
+      return p?.round === round && p.phase === 'battle';
+    });
+    // 用本回合倒数第二次的站位，冒充一次服务器没有接受的换位
+    const moves = frames.slice(0, start).filter((f) => f.dir === 'c2s' && f.msg === 327);
+    const late = { ...moves.at(-2), t: frames[start].t };
+    assert(!late.data.equals(moves.at(-1).data), `R${round} 最后两次换位应不同`);
+    assert.deepEqual(run([...frames.slice(0, start), late, ...frames.slice(start)]), full,
+      `R${round} 没赶上的换位不应影响归因`);
+  }
+}
+
 console.log(`PASS test-attribution: ${records.length} 局全部守恒，累计 ${totalTracked} 层（验证精确 ${totalVerified} 层 + Boss 战 ${totalBoss} 层，残差 ${totalResidual} 层）`);

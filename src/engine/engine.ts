@@ -1452,9 +1452,12 @@ export class LiveEngine {
     this.lastReadyReqAt = 0;
     this.lastReadyReqVal = null;
     this.bondSnapshot = null;
-    this.lastServerRoster = null;
-    this.attributor.reset();
-    this.state.covenantAttribution = null;
+    // 同一局重连不清空归因：重连前的来源仍然有效，下一张权威盟约表会接着上次的层数和阵容算差额。
+    if (!sameMatch) {
+      this.lastServerRoster = null;
+      this.attributor.reset();
+      this.state.covenantAttribution = null;
+    }
     this.state.predictedLayers = null;
     for (const p of parseChessPlayers(frame.data)) {
       this.playerProfiles.set(p.seat, {
@@ -2024,6 +2027,11 @@ export class LiveEngine {
       const nextRosterSnap = mine
         ? this.buildAttrRoster(segToRoster(mine), mine.units.length ? mine.units : this.layout)
         : this.lastServerRoster;
+      // 开战前最后一次换位（c2s:327）可能没赶上，服务器仍按旧站位结算休整结束，这里以本包的站位为准。
+      const enteringBattle = nextPhaseForAttr === 'battle' && prevPhaseBeforeSync !== 'battle';
+      const prevRosterSnap = enteringBattle && this.lastServerRoster && mine?.units.length
+        ? this.reapplyLayoutToAttrRoster(this.lastServerRoster, mine.units)
+        : this.lastServerRoster;
       if (bonds) {
         this.attributor.onBondSync({
           source: '302',
@@ -2032,7 +2040,7 @@ export class LiveEngine {
           isNewRound,
           prevPhase: prevPhaseBeforeSync,
           nextPhase: nextPhaseForAttr,
-          prevRoster: this.lastServerRoster,
+          prevRoster: prevRosterSnap,
           nextRoster: nextRosterSnap,
         });
         this.state.covenantAttribution = this.attributor.snapshot();

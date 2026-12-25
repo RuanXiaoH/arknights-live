@@ -644,7 +644,13 @@ export class CovenantAttributor {
       this.prevRows.set(row.identifier, row);
     }
 
-    const enteringBattle = source === '302' && prevPhase !== 'battle' && nextPhase === 'battle';
+    // 掉线期间可能错过整个休整，重连后从上一场战斗直接同步到下一场：先结清上一场，再按新回合开战。
+    const enteringNextBattleFromBattle =
+      source === '302' && this.inBattle && Boolean(isNewRound) && round > this.battleRound && nextPhase === 'battle';
+    const enteringBattle =
+      source === '302' && nextPhase === 'battle' && (prevPhase !== 'battle' || enteringNextBattleFromBattle);
+    // 正常开战用休整期最后的阵容；错过休整时手里的阵容已过期，改用本包的。
+    const battleRoster = isNewRound ? nextRoster ?? prevRoster : prevRoster ?? nextRoster;
     const enteringAssistFromBattle =
       source === '302' && this.inBattle && !this.battleSettledInAssist && nextPhase === 'assist';
     const enteringNextPrepFromBattle =
@@ -665,13 +671,14 @@ export class CovenantAttributor {
       } else if (source === '306') {
         if (isNewRound) this.onRoundStart(round);
         this.attribute306(diffs, prevRowsCopy, nextRowsMap, prevRoster, nextRoster);
-      } else if (enteringBattle) {
-        this.attributePrepFin(diffs, prevRowsCopy, nextRowsMap, prevRoster ?? nextRoster);
+      } else if (enteringBattle && !enteringNextBattleFromBattle) {
+        if (isNewRound) this.onRoundStart(round);
+        this.attributePrepFin(diffs, prevRowsCopy, nextRowsMap, battleRoster);
       } else if (enteringAssistFromBattle) {
         // 协防前落账：仅含本回合战斗 + SERVER_BATTLE_FIN（不含下回合 SERVER_PREP_START）
         this.attributeBattleSettlement(diffs, prevRowsCopy, nextRowsMap, false, null, prevRoster, nextRoster);
         this.battleSettledInAssist = true;
-      } else if (enteringNextPrepFromBattle) {
+      } else if (enteringNextPrepFromBattle || enteringNextBattleFromBattle) {
         // 跨回合进入休整：若未在 assist 结过账则先结上回合战斗，再切新回合，再结下回合休整开始
         if (!this.battleSettledInAssist) {
           this.attributeBattleSettlement(diffs, prevRowsCopy, nextRowsMap, true, round, prevRoster, nextRoster);
@@ -690,7 +697,7 @@ export class CovenantAttributor {
     } else {
       if (isNewRound) this.onRoundStart(round);
       if (enteringAssistFromBattle) this.battleSettledInAssist = true;
-      if (enteringNextPrepFromBattle) this.exitBattle();
+      if (enteringNextPrepFromBattle || enteringNextBattleFromBattle) this.exitBattle();
     }
 
     this.bossPreview.clear();
@@ -704,7 +711,7 @@ export class CovenantAttributor {
     if (nextRoster) this.onOwnRoster(nextRoster, false);
 
     if (enteringBattle) {
-      this.enterBattle(round, prevRoster ?? nextRoster, table);
+      this.enterBattle(round, battleRoster, table);
     }
 
     // 消耗单次 pendingAction
