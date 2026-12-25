@@ -116,7 +116,7 @@ for (const meta of allRecords) {
   assert.ok(suggested.length > 0 && !/[<>:"/\\|?*]/.test(suggested), `${name}: 建议命名合法 (${suggested})`);
   assert.ok(!suggested.includes('绝技') && !suggested.includes('独行'), `${name}: 不包含绝技/独行 (${suggested})`);
   if (name.startsWith('2026-11-26_21-17-00')) {
-    assert.equal(suggested, '2026-11-26_21-17-00_苏苏洛_叙精奥_通关', '最新对局应命名为 苏苏洛_叙精奥_通关');
+    assert.equal(suggested, '2026-11-26_21-17-00_苏苏洛_叙精奥_R15止步', 'R15 队伍生命归零时应止步');
     assert.ok(review.meta.videoFile && review.meta.videoFile.endsWith('match.mp4'), '重命名后仍应关联同期 live/match.mp4 视频');
     assert.equal(review.strategy?.band, '苏苏洛', '应解析出策略角色名 苏苏洛');
     assert.ok(review.strategy?.desc?.length > 5, '应带策略官方说明');
@@ -187,7 +187,53 @@ assert.equal(skSum.bestBondLayer, 502);
 // 本地历史聚合（公开样例必跑）+ 实机录像抽帧校验（存在私有录包时运行）
 (async () => {
   const pubRecords = listPublicFixtureRecords();
-  const pubRev = buildMatchReview(readRecord(resolveFixtureRecord('fixture-v3_1_1-multi-full.jsonl')), chess);
+  const full = readRecord(resolveFixtureRecord('fixture-v3_1_1-multi-full.jsonl'));
+  const pubRev = buildMatchReview(full, chess);
+  assert.equal(pubRev.meta.cleared, true, 'R15 击杀并结算应通关');
+
+  // 用公开样例拼出 R14 直接结算，分别模拟队伍耗尽、缺尾包和正常击杀。
+  const start15 = full.frames.findIndex(f => f.msg === 302 && f.data[2] === 15);
+  const result = full.frames.findLast(f => f.msg === 302 && f.data[1] === 7);
+  const frames = full.frames.slice(0, start15);
+  const end = frames.findLastIndex(f => f.msg === 348);
+  const last = frames[end];
+  const settlement = {...result, t: last.t + 4, data: Buffer.from(result.data)};
+  settlement.data[2] = 14;
+  const review14 = tail => buildMatchReview({...full, frames: [...frames.slice(0, end), ...tail]}, chess);
+  const data = Buffer.from(last.data);
+  assert.equal(data[10], 8);
+  assert.equal(data[25], 9);
+  data.writeInt32BE(7624864, 13);
+  data.writeInt32BE(0, 28);
+  const loss = review14([{...last, data}, settlement]);
+  assert.ok(loss.meta.finalHp > 0);
+  assert.equal(loss.meta.cleared, false);
+  assert.equal(loss.meta.bossDefeatedTeam, true);
+  assert.match(suggestRecordName(loss), /R14止步$/);
+  const missing = review14([settlement]);
+  assert.equal(missing.meta.cleared, false);
+  assert.equal(missing.meta.bossDefeatedTeam, false);
+  assert.match(suggestRecordName(missing), /R14未判定$/);
+  assert.match(suggestRecordName(review14([last])), /R14未判定$/, 'R14 击杀后可能还有隐藏关');
+  assert.equal(review14([last, settlement]).meta.cleared, true);
+  const interrupted = buildMatchReview({...full, header: {...full.header, interrupted: true}}, chess);
+  assert.match(suggestRecordName(interrupted), /R15未判定$/);
+  const historyWith = (current, ...others) => {
+    const file = path.join(FIXTURE_RECORDS_DIR, 'current.jsonl');
+    return summarizeLocalHistory(FIXTURE_RECORDS_DIR, {...current, meta: {...current.meta, file}}, chess, {
+      entries: [{file}, ...others.map(file => ({file}))], briefs: {},
+    });
+  };
+  const unknownOnly = historyWith(missing);
+  assert.equal(unknownOnly.totalMatches, 1);
+  assert.equal(unknownOnly.winRate, null);
+  assert.equal(unknownOnly.sameBuildWinRate, null);
+  const mixed = historyWith(interrupted, full.file);
+  assert.equal(mixed.totalMatches, 2);
+  assert.equal(mixed.sameBuildCount, 2);
+  assert.equal(mixed.winRate, 100);
+  assert.equal(mixed.sameBuildWinRate, 100);
+  assert.equal(historyWith(loss, full.file).winRate, 50);
   const pubHist = summarizeLocalHistory(FIXTURE_RECORDS_DIR, pubRev, chess);
   assert.equal(pubHist.totalMatches, pubRecords.length, '公开样例目录历史聚合应覆盖全部样例');
   assert.equal(pubHist.allMatches.length, pubRecords.length, 'allMatches 应返回全部公开样例');

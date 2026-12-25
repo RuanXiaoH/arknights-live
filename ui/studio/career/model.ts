@@ -1,5 +1,6 @@
 import type { SklandRecordItem } from '../../../src/main/skland';
 import type { LocalHistoryMatchItem, MatchReview } from '@engine/review';
+import { localResult } from '../../../src/engine/match-result.ts';
 import type { ViewState } from '@shared/types';
 import type { RecordSummary } from '../types';
 import bands from './bands.json' with { type: 'json' };
@@ -140,7 +141,7 @@ export function localMatch(rec: RecordSummary, item?: LocalHistoryMatchItem): Ma
     missing: item?.missing?.length ? item.missing : undefined,
     ts: item?.ts,
     durationMs: item?.durationMs,
-    result: item?.interrupted ? 'unknown' : item?.cleared ? 'win' : item?.finalHp === 0 ? 'loss' : 'unknown',
+    result: localResult(item),
     bonds: [...(item?.bondDetails ?? [])].sort((a, b) => (b.stack ?? -1) - (a.stack ?? -1)),
     leaks: item?.soloLeaks ?? item?.coopLeaks ?? undefined,
     cover: item?.cover ?? undefined,

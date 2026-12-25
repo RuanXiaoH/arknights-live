@@ -76,6 +76,7 @@ export function parseBossMilestone(p: Buffer): { seat: number; ratio: number } |
 }
 
 export interface BossView {
+  teamHp?: number;
   round: number; id: string; name: string; enemyId: string; hidden: boolean;
   hp: number | null; maxHp: number | null; enemyTotal: number | null;
   enemies: Array<{ id: string; count: number; group?: number; actionIndex?: number }>;

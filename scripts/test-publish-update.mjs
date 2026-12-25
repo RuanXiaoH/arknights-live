@@ -290,7 +290,13 @@ async function run() {
     const latest = JSON.parse(r2.store.get('stable/latest.json').toString('utf8'));
     assert.equal(latest.schemaVersion, 1);
     assert.equal(latest.version, '0.3.1');
-    assert.equal(latest.minAutoUpdateVersion, '0.3.0');
+    const assetBase = JSON.parse(fs.readFileSync(path.join(PROJECT_ROOT, 'scripts/patch-assets.json'), 'utf8'));
+    assert.equal(latest.minAutoUpdateVersion, assetBase.appVersion, '在线最低版本须与累计补丁基线一致');
+    const workflow = fs.readFileSync(path.join(PROJECT_ROOT, '.github/workflows/release.yml'), 'utf8');
+    const notes = workflow.split('- name: Generate Release Notes')[1].split('\n      - name:')[0];
+    assert.match(notes, /\$minimum = .*patch-assets\.json.*\.appVersion/);
+    assert.match(notes, /"\*-patch-win-x64\.zip".*v\$minimum.*完整包.*Electron/, '补丁说明须同时限定完整包基线与运行时');
+    assert.match(notes, /旧版升级.*v\$minimum.*完整便携包/, '旧版升级须指向完整包');
     assert.deepEqual(
       latest.sources.map((s) => s.id),
       ['cos', 'r2'],

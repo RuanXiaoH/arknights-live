@@ -82,6 +82,7 @@ contextBridge.exposeInMainWorld('api', {
     ipcRenderer.invoke('sim:prefs:set', change),
   onSimState: (cb: (state: any) => void) => subscribe('sim:state', cb),
   updaterState: () => ipcRenderer.invoke('updater:state'),
+  updaterRepair: () => ipcRenderer.invoke('updater:repair'),
   updaterCheck: () => ipcRenderer.invoke('updater:check'),
   updaterDownload: () => ipcRenderer.invoke('updater:download'),
   updaterCancel: () => ipcRenderer.invoke('updater:cancel'),

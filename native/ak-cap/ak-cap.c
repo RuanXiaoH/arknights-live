@@ -97,7 +97,7 @@
 #define INVALID_PROCESSTRACE_HANDLE ((TRACEHANDLE)(~(ULONG_PTR)0))
 #endif
 
-#define AK_CAP_VERSION "0.4.2"
+#define AK_CAP_VERSION "0.4.3"
 
 /* Microsoft-Windows-NDIS-PacketCapture: {2ED6006E-4729-4609-B423-3EE7BCD678EF} */
 static const GUID GUID_NDIS_PKTCAP = {
@@ -309,7 +309,8 @@ typedef struct {
     const char *pcap_u8;
     const char *loopback_kind; /* "npcap" | "raw" | "off" | "primary" */
     char local_proxy[64];      /* e.g. "127.0.0.1:1111" when detected */
-    char etw_stats[512];       /* aggregate counters only */
+    bool etw_warmup;
+    char etw_stats[2048];       /* aggregate counters only */
 } cap_runtime_t;
 
 static void write_json_escaped(FILE *fp, const char *s) {
@@ -335,7 +336,7 @@ static void rt_write_log(const cap_runtime_t *rt, const char *fmt, ...) {
     if (!rt || !rt->log_w) return;
     SYSTEMTIME lt;
     GetLocalTime(&lt);
-    char msg[1024];
+    char msg[2304];
     va_list ap;
     va_start(ap, fmt);
     vsnprintf(msg, sizeof(msg), fmt, ap);
@@ -396,6 +397,7 @@ static void rt_write_status(const cap_runtime_t *rt, const char *status, const c
     if (rt->etw_stats[0]) {
         fputs(",\"etwStats\":", fp);
         write_json_escaped(fp, rt->etw_stats);
+        if (rt->etw_warmup) fputs(",\"etwWarmup\":true", fp);
     }
     fprintf(fp, ",\"supervisorPid\":%lu}", (unsigned long)GetCurrentProcessId());
     fflush(fp);
@@ -1947,6 +1949,17 @@ typedef struct {
 } etw_recent_t;
 
 typedef struct {
+    uint64_t events, wifi, parsed, protected_frames, fragment, aggregate, snap, other, matched;
+} etw_path_stats_t;
+
+static unsigned etw_path(uint64_t kw) {
+    /* ut:SendPath, ut:ReceivePath. Neither/both are ambiguous. */
+    unsigned bits = (unsigned)((kw >> 32) & 3U);
+    return bits == 1 ? 0 : bits == 2 ? 1 : 2;
+}
+
+typedef struct {
+    etw_path_stats_t path[3];
     uint64_t ethernet, wifi, unsupported_wifi, ipv4, ipv6, tcp, matched, duplicate, written;
 } etw_stats_t;
 
@@ -2015,30 +2028,41 @@ static const uint8_t *extract_ip_payload(const uint8_t *frame, uint32_t len, uin
     return NULL;
 }
 
-static const uint8_t *extract_wifi_ip(const uint8_t *frame, uint32_t len, uint32_t *out_l3_len) {
-    /* Data/QoS Data only. Do not interpret encrypted, fragmented or aggregated MSDUs as SNAP. */
-    if (len < 24 || (frame[0] & 0x4fU) != 0x08U ||
-        (frame[1] & 0x44U) || (frame[22] & 0x0fU)) return NULL;
-    uint32_t off = (frame[1] & 3U) == 3U ? 30U : 24U; /* Address 4 */
+/* Count only the first rejection. Never retain a rejected frame or inspect protected payloads. */
+static const uint8_t *extract_wifi_ip(const uint8_t *frame, uint32_t len, uint32_t *out_l3_len,
+                                      etw_path_stats_t *stats) {
+    if (len < 24 || (frame[0] & 0x4fU) != 0x08U) goto other;
+    if (frame[1] & 0x40U) { stats->protected_frames++; return NULL; }
+    if ((frame[1] & 4U) || (frame[22] & 0x0fU)) { stats->fragment++; return NULL; }
+    uint32_t off = (frame[1] & 3U) == 3U ? 30U : 24U;
     if (frame[0] & 0x80U) {
-        if (len < off + 2 || (frame[off] & 0x80U)) return NULL;
-        off += 2; /* QoS control */
-        if (frame[1] & 0x80U) off += 4; /* HT control */
+        if (len < off + 2) goto other;
+        if (frame[off] & 0x80U) { stats->aggregate++; return NULL; }
+        off += 2;
+        if (frame[1] & 0x80U) off += 4;
     }
-    if (len < off + 8 || memcmp(frame + off, "\xaa\xaa\x03\x00\x00", 5) ||
-        (frame[off+5] != 0 && frame[off+5] != 0xf8)) return NULL;
-    return extract_ip_payload(frame, len, off + 6, out_l3_len);
+    if (len < off + 8) goto other;
+    if (memcmp(frame + off, "\xaa\xaa\x03\x00\x00", 5) ||
+        (frame[off+5] != 0 && frame[off+5] != 0xf8)) {
+        stats->snap++;
+        return NULL;
+    }
+    const uint8_t *ip = extract_ip_payload(frame, len, off + 6, out_l3_len);
+    if (!ip) goto other;
+    stats->parsed++;
+    return ip;
+other:
+    stats->other++;
+    return NULL;
 }
 
-static const uint8_t *extract_l3_ip(const uint8_t *frame, uint32_t len, uint64_t kw, uint32_t *out_l3_len) {
+static const uint8_t *extract_l3_ip(const uint8_t *frame, uint32_t len, uint64_t kw, uint32_t *out_l3_len,
+                                    etw_path_stats_t *stats) {
+    if ((kw & 0x10001ULL) == 0x10000ULL) return extract_wifi_ip(frame, len, out_l3_len, stats);
     if (len < 14) return NULL;
     /* Ethernet802.3 (bit 0) -> Ethernet + optional 802.1Q/QinQ VLAN + optional PPPoE (0x8864) */
     if ((kw & 0x1ULL) != 0) {
         return extract_ip_payload(frame, len, 12, out_l3_len);
-    }
-
-    if ((kw & 0x10000ULL) != 0) {
-        return extract_wifi_ip(frame, len, out_l3_len);
     }
 
     /* Unknown media: try Ethernet first. Tunnel and WirelessWAN carry raw IP. */
@@ -2077,9 +2101,10 @@ static bool etw_media_duplicate(etw_cap_ctx_t *ctx, uint64_t ts, bool wifi, cons
 static void etw_handle_full_packet(etw_cap_ctx_t *ctx, uint64_t ts_us, uint64_t kw, const uint8_t *frame, uint32_t len) {
     uint32_t l3_len = 0;
     bool wifi = (kw & 0x10001ULL) == 0x10000ULL;
-    if (wifi) ctx->stats.wifi++;
+    etw_path_stats_t *path = &ctx->stats.path[etw_path(kw)];
+    if (wifi) { ctx->stats.wifi++; path->wifi++; }
     if (kw & 1ULL) ctx->stats.ethernet++;
-    const uint8_t *ip = extract_l3_ip(frame, len, kw, &l3_len);
+    const uint8_t *ip = extract_l3_ip(frame, len, kw, &l3_len, path);
     if (wifi && !ip) ctx->stats.unsupported_wifi++;
     if (!ip || l3_len < 20) return;
     if ((ip[0] >> 4) == 6) { ctx->stats.ipv6++; return; }
@@ -2100,6 +2125,7 @@ static void etw_handle_full_packet(etw_cap_ctx_t *ctx, uint64_t ts_us, uint64_t 
     uint16_t dport = rd_u16be(tcp + 2);
     if (!port_filter_match(&ctx->ports, sport, dport)) return;
     ctx->stats.matched++;
+    path->matched++;
     if ((wifi || (kw & 1ULL)) && etw_media_duplicate(ctx, ts_us, wifi, ip, l3_len)) {
         ctx->stats.duplicate++;
         return;
@@ -2183,6 +2209,7 @@ static void WINAPI on_etw_record(PEVENT_RECORD rec) {
     }
 
     uint64_t kw = rec->EventHeader.EventDescriptor.Keyword;
+    g_etw.stats.path[etw_path(kw)].events++;
     uint64_t dir_kw = kw & 0x0000000300000000ULL; /* ut:SendPath | ut:ReceivePath */
     uint32_t thread_id = rec->EventHeader.ThreadId;
 #ifdef EVENT_HEADER_FLAG_PROCESSOR_INDEX
@@ -2313,7 +2340,7 @@ static uint32_t parse_etw_if_index(const char *iface_arg) {
     return 0;
 }
 
-static void etw_report_stats(cap_runtime_t *rt) {
+static void etw_snapshot(cap_runtime_t *rt) {
     EnterCriticalSection(&g_etw.lock);
     etw_stats_t s = g_etw.stats;
     uint64_t events = g_etw.total_ev1001;
@@ -2322,6 +2349,20 @@ static void etw_report_stats(cap_runtime_t *rt) {
         "events=%llu ethernet=%llu wifi=%llu wifiNonIPOrUnsupported=%llu ipv4=%llu ipv6=%llu "
         "tcp4=%llu portMatched=%llu crossMediaDuplicates=%llu written=%llu",
         events, s.ethernet, s.wifi, s.unsupported_wifi, s.ipv4, s.ipv6, s.tcp, s.matched, s.duplicate, s.written);
+    const char *names[] = {"send", "receive", "unknown"};
+    for (unsigned i = 0; i < 3; i++) {
+        const etw_path_stats_t *d = &s.path[i];
+        size_t n = strlen(rt->etw_stats);
+        snprintf(rt->etw_stats + n, sizeof(rt->etw_stats) - n,
+            " %s{events=%llu wifi=%llu wifiIP=%llu protected=%llu fragment=%llu aggregate=%llu "
+            "badSnap=%llu otherWifi=%llu portMatched=%llu}", names[i], d->events, d->wifi, d->parsed,
+            d->protected_frames, d->fragment, d->aggregate, d->snap, d->other, d->matched);
+    }
+}
+
+static void etw_report_stats(cap_runtime_t *rt) {
+    rt->etw_warmup = false;
+    etw_snapshot(rt);
     rt_write_log(rt, "ETW stats: %s", rt->etw_stats);
 }
 
@@ -2550,6 +2591,7 @@ static int run_etw_capture(
     ULONGLONG start_tick = GetTickCount64();
     ULONGLONG last_flush_tick = start_tick;
     bool stats_reported = false;
+    ULONGLONG last_snapshot = start_tick;
     const ULONGLONG FLUSH_INTERVAL_MS = 40ULL;
     char runtime_fail[256] = {0};
     int flush_err_streak = 0;
@@ -2558,10 +2600,16 @@ static int run_etw_capture(
         ULONGLONG now_tick = GetTickCount64();
         hotkeys_poll(&hotkeys, now_tick);
         loopback_sidecar_poll_proxy(&sidecar, rt, run_detail);
-        /* One early snapshot for users who share the app log before stopping. */
+        /* Refresh status without appending routine snapshots to the log. */
         if (!stats_reported && now_tick - start_tick >= 90000ULL) {
             stats_reported = true;
+            last_snapshot = now_tick;
             etw_report_stats(rt);
+            rt_write_status(rt, "running", run_detail);
+        } else if (now_tick - last_snapshot >= 15000ULL) {
+            last_snapshot = now_tick;
+            rt->etw_warmup = !stats_reported;
+            etw_snapshot(rt);
             rt_write_status(rt, "running", run_detail);
         }
 

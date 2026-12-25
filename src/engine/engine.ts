@@ -1271,7 +1271,10 @@ export class LiveEngine {
         if(this.combatSeen.has(packet.seq))continue;
         this.combatSeen.add(packet.seq);
         const boss=this.state.boss?.round===round?this.state.boss:null;
-        for(const a of packet.actions) if(a.op===8 && boss) {
+        if (boss) for (const a of packet.actions) {
+          // Boss 战共享生命独立于各座位的个人生命。
+          if (a.op === 9 && a.params.length === 2 && a.params[0] >= 0) boss.teamHp = a.params[0];
+          if (a.op !== 8) continue;
           boss.hp=a.params[0];boss.maxHp=Math.max(boss.maxHp??0,boss.hp);
           this.damageTracker.setBossMaxHp(round, boss.maxHp);
         }

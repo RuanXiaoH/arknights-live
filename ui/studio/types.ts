@@ -59,6 +59,7 @@ export interface RecentPacket {
 
 export type StudioSource = 'live' | 'replay';
 export interface LiveMeta {
+  captureWarning?: string;
   phase: string;
   round: number;
   frames: number;
@@ -115,6 +116,7 @@ export interface NicItem {
   desc?: string;
   ip?: string;
   virtual?: boolean;
+  virtualEgress?: boolean;
   recommended?: boolean;
   backend?: 'npcap' | 'etw';
 }
@@ -230,6 +232,7 @@ export interface StudioBridgeApi {
   setSimPreferences: (change: Partial<SimPreferences>) => Promise<SimPreferences | null>;
   onSimState: (cb: (state: SimViewState) => void) => () => void;
   updaterState?: () => Promise<import('../../src/main/updater').UpdateState | null>;
+  updaterRepair?: () => Promise<import('../../src/main/updater').UpdateState | null>;
   updaterCheck?: () => Promise<import('../../src/main/updater').UpdateState | null>;
   updaterDownload?: () => Promise<import('../../src/main/updater').UpdateState | null>;
   updaterCancel?: () => Promise<import('../../src/main/updater').UpdateState | null>;

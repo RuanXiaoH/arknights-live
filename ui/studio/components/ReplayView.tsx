@@ -164,7 +164,8 @@ export function ReplayView(props: Props) {
 
   const isLiveView = listening && viewSource === 'live';
   const replayDisabled = isLiveView || !activeRecordFile;
-  const liveLabel = liveMeta?.phase === 'playing'
+  const liveBadge = liveMeta?.captureWarning ? 'st-pill is-warn' : 'st-pill is-live';
+  const liveLabel = liveMeta?.captureWarning ? '监听异常' : liveMeta?.phase === 'playing'
     ? liveMeta.round ? '对局 R' + liveMeta.round : '对局中'
     : liveMeta?.phase === 'finishing' ? '保存中' : '等待开局';
   const [tab, setTab] = useState<RightTab>('enemy');
@@ -532,10 +533,10 @@ export function ReplayView(props: Props) {
 
         <div class="st-r-top-right">
           {isLiveView ? (
-            <span class="st-pill is-live">● 实时监听 · {liveLabel} · {liveMeta?.frames ?? 0} 帧</span>
+            <span class={liveBadge} title={liveMeta?.captureWarning}>● 实时监听 · {liveLabel} · {liveMeta?.frames ?? 0} 帧</span>
           ) : listening && (
-            <button class="st-pill is-live st-switch-live" onClick={onSwitchLive}
-              title={'实时已收 ' + (liveMeta?.frames ?? 0) + ' 帧，切回时将暂停回放'}>
+            <button class={liveBadge + ' st-switch-live'} onClick={onSwitchLive}
+              title={liveMeta?.captureWarning || '实时已收 ' + (liveMeta?.frames ?? 0) + ' 帧，切回时将暂停回放'}>
               ● 监听中（{liveLabel}）· 切回实时
             </button>
           )}

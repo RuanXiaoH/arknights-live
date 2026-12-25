@@ -1,4 +1,5 @@
 import type { ComponentChildren } from 'preact';
+import { repairView } from '@shared/updater-ui';
 import { useState } from 'preact/hooks';
 import type { LiveStatus, OverlayPreferences, OverlayRuntimeStatus } from '@shared/types';
 import type { SimPreferences } from '../../../src/main/sim-service';
@@ -49,6 +50,7 @@ export interface CompanionProps {
   updateApplyError: string;
   dismissedUpdateKey: string;
   showUpdateErrorBar: boolean;
+  onRepair: () => void;
   onUpdateCheck: () => void;
   onUpdateDownload: () => void;
   onUpdateCancel: () => void;
@@ -114,41 +116,59 @@ function captureState({ liveWinData, captureBackend, interfaces }: CompanionProp
 function CaptureRow({ title, ...props }: CompanionProps & { title: string }) {
   const { captureBackend, onSelectCaptureBackend, interfaces, selectedIfName, onSelectIfName, listening } = props;
   const { npcapReady, etwMissing, usingNativeEtw } = captureState(props);
+  const recommended = interfaces.find(n => n.recommended && n.backend === 'npcap');
+  const alternative = npcapReady && !usingNativeEtw && recommended &&
+    (!selectedIfName || selectedIfName === recommended.name) &&
+    (!listening || props.live?.phase === 'waiting')
+    ? interfaces.find(n => n.backend === 'npcap' && n.virtualEgress && n.name !== recommended.name)
+    : undefined;
   return (
-    <Row title={title} hint="自动模式优先使用 Npcap，其次使用原生免驱动">
-      <select
-        class="st-select"
-        style={{ width: '112px', flex: '0 0 auto' }}
-        value={captureBackend}
-        disabled={listening}
-        onChange={(e) => onSelectCaptureBackend((e.target as HTMLSelectElement).value as CaptureBackend)}
-        title="抓包方式：自动（有 Npcap 优先用 Npcap，无 Npcap 自动走 Windows 原生免驱动）"
-      >
-        <option value="auto">自动抓包</option>
-        <option value="npcap">{npcapReady ? 'Npcap 驱动' : 'Npcap (未装)'}</option>
-        <option value="etw" disabled={etwMissing}>
-          {etwMissing ? '免驱 (不可用)' : '免驱原生'}
-        </option>
-      </select>
-      <select
-        class="st-select"
-        value={selectedIfName}
-        disabled={listening}
-        onChange={(e) => onSelectIfName((e.target as HTMLSelectElement).value)}
-        title={
-          usingNativeEtw ? 'Windows 原生免驱动默认监听全部网卡，也可限定单张网卡' : '选择用于监听对局的网卡'
-        }
-      >
-        {!interfaces.some((n) => n.name === 'etw:all') && (
-          <option value="">{usingNativeEtw ? '全部网卡（推荐）' : '自动选择推荐网卡'}</option>
-        )}
-        {interfaces.map((nic) => (
-          <option key={`${nic.backend ?? 'npcap'}-${nic.index}-${nic.name}`} value={nic.name} title={nic.name}>
-            {formatNicLabel(nic)}
+    <>
+      <Row title={title} hint="自动模式优先使用 Npcap，其次使用原生免驱动">
+        <select
+          class="st-select"
+          style={{ width: '112px', flex: '0 0 auto' }}
+          value={captureBackend}
+          disabled={listening}
+          onChange={(e) => onSelectCaptureBackend((e.target as HTMLSelectElement).value as CaptureBackend)}
+          title="抓包方式：自动（有 Npcap 优先用 Npcap，无 Npcap 自动走 Windows 原生免驱动）"
+        >
+          <option value="auto">自动抓包</option>
+          <option value="npcap">{npcapReady ? 'Npcap 驱动' : 'Npcap (未装)'}</option>
+          <option value="etw" disabled={etwMissing}>
+            {etwMissing ? '免驱 (不可用)' : '免驱原生'}
           </option>
-        ))}
-      </select>
-    </Row>
+        </select>
+        <select
+          class="st-select"
+          value={selectedIfName}
+          disabled={listening}
+          onChange={(e) => onSelectIfName((e.target as HTMLSelectElement).value)}
+          title={
+            usingNativeEtw ? 'Windows 原生免驱动默认监听全部网卡，也可限定单张网卡' : '选择用于监听对局的网卡'
+          }
+        >
+          {!interfaces.some((n) => n.name === 'etw:all') && (
+            <option value="">{usingNativeEtw ? '全部网卡（推荐）' : '自动选择推荐网卡'}</option>
+          )}
+          {interfaces.map((nic) => (
+            <option key={`${nic.backend ?? 'npcap'}-${nic.index}-${nic.name}`} value={nic.name} title={nic.name}>
+              {formatNicLabel(nic)}
+            </option>
+          ))}
+        </select>
+      </Row>
+      {alternative && (
+        <Row
+          title="检测到虚拟网络出口"
+          hint={`若无法识别对局，可${listening ? '停止监听后' : ''}尝试切换到「${alternative.desc || alternative.name}」。`}
+        >
+          <button type="button" class="st-btn sm" disabled={listening} onClick={() => onSelectIfName(alternative.name)}>
+            切换网卡
+          </button>
+        </Row>
+      )}
+    </>
   );
 }
 
@@ -182,6 +202,7 @@ export function Companion(props: CompanionProps) {
     (!liveWinData.canCapture ||
       (captureBackend === 'npcap' && (!npcapReady || !capturerReady)) ||
       (captureBackend === 'etw' && !etwReady));
+  const repair = repairView(props.updateState, props.updateApplyError);
   const assetsIncomplete = Boolean(appInfo?.assetsHealth && !appInfo.assetsHealth.ok);
   const overlayRunning = Boolean(overlayStatus && overlayStatus.mode !== 'idle');
   const overlayAttached = Boolean(overlayStatus?.attached);
@@ -197,19 +218,22 @@ export function Companion(props: CompanionProps) {
     live?.phase === 'waiting' &&
     Boolean(live?.message && /(?:回环抓包未就绪|未识别到卫戍明文协议|暂未捕获对局数据)/.test(live.message));
 
-  const statusBadge = listening
-    ? live?.phase === 'playing'
-      ? { text: `对局中 · ${live.frames} 帧`, cls: 'is-live' }
-      : isLiveError
-        ? { text: '启动异常', cls: 'is-err' }
-        : overlayAttached
-          ? { text: '跟随中 · 等待开局', cls: 'is-live' }
-          : { text: '等待游戏与开局', cls: 'is-warn' }
-    : overlayAttached
-      ? { text: overlayStatus?.preview ? '预览中' : '悬浮跟随中', cls: 'is-cyan' }
-      : isLiveError
-        ? { text: '启动失败', cls: 'is-err' }
-        : { text: '未启动', cls: '' };
+  const captureWarning = listening && live?.phase === 'playing' && live.captureWarning;
+  const statusBadge = captureWarning
+    ? { text: '监听异常', cls: 'is-warn' }
+    : listening
+      ? live?.phase === 'playing'
+        ? { text: `对局中 · ${live.frames} 帧`, cls: 'is-live' }
+        : isLiveError
+          ? { text: '启动异常', cls: 'is-err' }
+          : overlayAttached
+            ? { text: '跟随中 · 等待开局', cls: 'is-live' }
+            : { text: '等待游戏与开局', cls: 'is-warn' }
+      : overlayAttached
+        ? { text: overlayStatus?.preview ? '预览中' : '悬浮跟随中', cls: 'is-cyan' }
+        : isLiveError
+          ? { text: '启动失败', cls: 'is-err' }
+          : { text: '未启动', cls: '' };
 
   return (
     <div class="companion">
@@ -302,21 +326,16 @@ export function Companion(props: CompanionProps) {
 
         {assetsIncomplete && (
           <div class="st-npcap" role="alert">
-            <div>
-              未检测到完整图片素材（resources/assets
-              {appInfo?.assetsHealth?.missingDirs?.length
-                ? ` 缺少 ${appInfo.assetsHealth.missingDirs.join('、')}`
-                : ''}
-              ），部分图标与界面素材将无法显示。若刚用增量补丁升级，请保留完整包的 resources/assets
-              目录后使用含资源的增量补丁或新版完整便携包覆盖。
-            </div>
+            <strong>⚠ 部分图片资源缺失</strong>
+            <div role="status">{repair.hint || '部分头像和图标可能无法显示，可在线补齐。'}</div>
             <div class="st-row-wrap">
-              <button class="st-btn sm" onClick={onOpenAppDir}>
-                打开程序目录 ↗
-              </button>
-              <button class="st-btn sm" onClick={onOpenLogsDir}>
-                打开日志 ↗
-              </button>
+              <RepairButton {...props} compact />
+              <details>
+                <summary style={{ cursor: 'pointer' }}>查看详情</summary>
+                <div>缺少图片目录：{appInfo?.assetsHealth?.missingDirs?.join('、') || '未识别'}</div>
+                <button class="st-btn sm" onClick={onOpenAppDir}>打开程序目录 ↗</button>
+                <button class="st-btn sm" onClick={onOpenLogsDir}>打开日志 ↗</button>
+              </details>
             </div>
           </div>
         )}
@@ -355,12 +374,12 @@ export function Companion(props: CompanionProps) {
         )}
         {live?.message && (
           <div
-            class={`st-live-msg ${isLiveError ? 'is-err' : isLiveWaitingAuth || isLiveProxyWarn ? 'is-warn' : ''}`}
-            role={isLiveError ? 'alert' : undefined}
+            class={`st-live-msg ${isLiveError ? 'is-err' : isLiveWaitingAuth || isLiveProxyWarn || captureWarning ? 'is-warn' : ''}`}
+            role={isLiveError || captureWarning ? 'alert' : undefined}
           >
-            {live.message}
+            {captureWarning || live.message}
             {live.video?.file ? ' · 录像中' : ''}
-            {(isLiveError || isLiveProxyWarn) && (
+            {(isLiveError || isLiveProxyWarn || captureWarning) && (
               <>
                 {' '}
                 <button
@@ -619,7 +638,8 @@ export function Settings({ children, ...props }: CompanionProps & { children?: C
           </span>
         </div>
         <UpdateSettingsRow
-          state={props.updateState}
+          state={props.updateState?.repair ? null : props.updateState}
+          repairBusy={Boolean(props.updateState?.repair && ['checking', 'downloading', 'ready', 'applying'].includes(props.updateState.status))}
           applyError={props.updateApplyError}
           currentVersion={appInfo?.version}
           onCheck={props.onUpdateCheck}
@@ -629,6 +649,9 @@ export function Settings({ children, ...props }: CompanionProps & { children?: C
           onOpenUrl={props.onUpdateOpenUrl}
           onOpenNotes={props.onOpenUpdateNotes}
         />
+        <Row title="修复安装文件" hint={repairView(props.updateState, props.updateApplyError).hint || '检查并补齐缺失或损坏的文件，保留对局记录和设置'}>
+          <RepairButton {...props} />
+        </Row>
         <Row title="生涯统计" hint="重新扫描本地记录并重算摘要，保留原始文件">
           <button class="btn-ghost" data-rebuild onClick={props.rebuild}>
             重建统计
@@ -656,6 +679,17 @@ export function Settings({ children, ...props }: CompanionProps & { children?: C
   );
 }
 
+function RepairButton(props: CompanionProps & { compact?: boolean }) {
+  const { action, label, disabled } = repairView(props.updateState, props.updateApplyError);
+  const click = { repair: props.onRepair, cancel: props.onUpdateCancel, apply: props.onUpdateApply, download: props.onUpdateDownload };
+  return (
+    <button type="button" data-repair class={props.compact ? 'st-btn primary sm' : action === 'apply' ? 'btn-accent' : 'btn-ghost'}
+      disabled={disabled} onClick={click[action]}>
+      {label || (props.compact ? '一键修复' : '检查并修复')}
+    </button>
+  );
+}
+
 function formatUpdateBytes(bytes: number): string {
   if (!Number.isFinite(bytes) || bytes <= 0) return '';
   if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(bytes >= 10 * 1024 * 1024 ? 1 : 2)} MB`;
@@ -665,6 +699,7 @@ function formatUpdateBytes(bytes: number): string {
 
 function UpdateSettingsRow({
   state,
+  repairBusy,
   applyError,
   currentVersion,
   onCheck,
@@ -675,6 +710,7 @@ function UpdateSettingsRow({
   onOpenNotes,
 }: {
   state: UpdateState | null;
+  repairBusy: boolean;
   applyError: string;
   currentVersion?: string;
   onCheck: () => void;
@@ -756,7 +792,7 @@ function UpdateSettingsRow({
           type="button"
           class="btn-ghost"
           data-update-check
-          disabled={status === 'checking'}
+          disabled={repairBusy || status === 'checking'}
           onClick={onCheck}
         >
           {status === 'checking' ? '检查中…' : '检查更新'}

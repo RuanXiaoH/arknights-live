@@ -1,6 +1,6 @@
 /* Electron 主进程。监听会话、Studio 视图源和窗口大小互相独立。 */
 
-import { app, BrowserWindow, clipboard, globalShortcut, ipcMain, Menu, nativeImage, shell, screen, dialog, Tray } from 'electron';
+import { app, BrowserWindow, clipboard, globalShortcut, ipcMain, Menu, nativeImage, shell, screen, dialog, powerMonitor, Tray } from 'electron';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
@@ -42,6 +42,7 @@ import { loadTerrainMap, loadRouteData } from './maps';
 import { SimService, SimWorkerHostClient, type SimViewState } from './sim-service';
 import { FrameStream, ReplayController } from './replay-controller';
 import { inspectAssetsHealth, resolveAppPaths, type AppPaths } from './paths';
+import { HEARTBEAT_MS, Responsiveness } from './responsiveness';
 import { createAppLogger, type AppLogger } from './logger';
 import { resolveBuildFeatures, type BuildFeatures } from './features';
 import { collectRecordCleanupPlan, executeRecordFullDelete, formatBytes, isStrictlyInside } from './record-cleanup';
@@ -225,7 +226,7 @@ function refreshTrayMenu(): void {
   const running = Boolean(live || overlayController?.isActive());
   const statusText = live
     ? liveStatus?.phase === 'playing'
-      ? `Arknights Live · 对局监听中 (${liveStatus.frames} 帧)`
+      ? liveStatus.captureWarning ? 'Arknights Live · 监听异常，仅收到上行数据' : `Arknights Live · 对局监听中 (${liveStatus.frames} 帧)`
       : 'Arknights Live · 监听等待开局'
     : overlayController?.isActive()
       ? 'Arknights Live · 悬浮跟随中'
@@ -311,6 +312,17 @@ function createWindow(): void {
     },
   });
   win.setMenu(null);
+  let unresponsiveAt: number | undefined;
+  win.on('unresponsive', () => {
+    if (unresponsiveAt !== undefined) return;
+    unresponsiveAt = performance.now();
+    appLogger.warn('studio', 'renderer unresponsive', { phase: liveStatus?.phase });
+  });
+  win.on('responsive', () => {
+    if (unresponsiveAt === undefined) return;
+    appLogger.info('studio', 'renderer responsive', { durationMs: Math.round(performance.now() - unresponsiveAt) });
+    unresponsiveAt = undefined;
+  });
   win.webContents.on('render-process-gone', (_e, details) => {
     appLogger.error('studio', 'render-process-gone', { reason: details.reason, exitCode: details.exitCode });
   });
@@ -391,6 +403,7 @@ function liveSummary() {
     live: liveStatus,
     liveMeta: live ? {
       phase: liveStatus?.phase ?? 'starting',
+      captureWarning: liveStatus?.captureWarning,
       round: liveStream.engine.current.round,
       frames: liveStatus?.frames ?? 0,
     } : null,
@@ -916,6 +929,26 @@ app.whenReady().then(() => {
     });
   }
 
+  const health = new Responsiveness(appLogger.scoped('process'), () => ({
+    listening: Boolean(live),
+    phase: liveStatus?.phase,
+    gameForeground: overlayController?.isForegroundActive(),
+    studioFocused: Boolean(win && !win.isDestroyed() && win.isFocused()),
+  }));
+  const heartbeat = setInterval(() => health.tick(), HEARTBEAT_MS);
+  if (typeof (heartbeat as { unref?: () => void }).unref === 'function') {
+    (heartbeat as { unref: () => void }).unref();
+  }
+  const suspend = () => health.setSuspended(true);
+  const resume = () => health.setSuspended(false);
+  powerMonitor?.on('suspend', suspend);
+  powerMonitor?.on('resume', resume);
+  app.once('will-quit', () => {
+    clearInterval(heartbeat);
+    powerMonitor?.off('suspend', suspend);
+    powerMonitor?.off('resume', resume);
+  });
+
   overlayController = new OverlayController({
     createWindow: (options) => {
       const w = new BrowserWindow(appIcon ? { ...options, icon: appIcon } : options);
@@ -926,7 +959,7 @@ app.whenReady().then(() => {
     },
     displays: screen,
     watch: (hwnd, sample, error, sidebarHwnd) =>
-      watchWindow(appPaths.winHelperExe, hwnd, sample, error, sidebarHwnd),
+      watchWindow(appPaths.winHelperExe, hwnd, data => health.measure('window-sample', () => sample(data)), error, sidebarHwnd),
     findWindows: () => listWindows(appPaths.winHelperExe),
     overlayHtml: path.join(appPaths.uiDir, 'overlay', 'index.html'),
     overlayPreload: path.join(__dirname, 'overlay-preload.js'),
@@ -948,7 +981,7 @@ app.whenReady().then(() => {
       syncManagedHotkeys();
     },
     onForegroundChange: () => {
-      syncManagedHotkeys();
+      health.measure('hotkeys', () => syncManagedHotkeys());
     },
   });
   const builtinRoot = path.join(appPaths.runtimeRoot, 'vendor', 'stronghold-sim');
@@ -1551,7 +1584,7 @@ app.whenReady().then(() => {
     resetLiveEngine();
     broadcastLive(true, true);
     if (!isAutomatedShot) overlayController?.start(opts.hwnd, opts.title);
-    liveTimer = setInterval(() => broadcastLive(), 60);
+    liveTimer = setInterval(() => health.measure('live-broadcast', broadcastLive), 60);
     session.on('prematch', ({ frames: pmFrames }: { frames?: Frame[] }) => {
       if (live !== session || !Array.isArray(pmFrames) || !pmFrames.length) return;
       if (liveStream.engine.current.round > 0) return;
@@ -1689,13 +1722,14 @@ app.whenReady().then(() => {
         fps: effVideo.fps,
         bitrateKbps: effVideo.bitrateKbps,
         quality: effVideo.quality,
-        nameForRecord: (frames, seat, stamp) => {
+        nameForRecord: (frames, seat, stamp, interrupted) => {
           const fakeRec: MatchRecord = {
             header: {
               type: 'header',
               schema: 1,
               createdAt: new Date().toISOString(),
               seat,
+              interrupted,
               source: 'battle.pcapng',
               app: 'arknights-live/0.1',
             },
@@ -1816,6 +1850,10 @@ app.whenReady().then(() => {
   ipcMain.handle('updater:check', () => {
     clearAutoUpdateTimer();
     return updaterService?.checkForUpdates() ?? null;
+  });
+  ipcMain.handle('updater:repair', () => {
+    clearAutoUpdateTimer();
+    return updaterService?.repairInstallation() ?? null;
   });
   ipcMain.handle('updater:download', () => {
     clearAutoUpdateTimer();

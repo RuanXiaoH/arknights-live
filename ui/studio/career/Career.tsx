@@ -339,7 +339,7 @@ export function Career(props: Props) {
       ? '启动失败'
       : l.listening
         ? l.live?.phase === 'playing'
-          ? '对局中'
+          ? l.live.captureWarning ? '监听异常' : '对局中'
           : '等待开局'
         : l.overlayStatus?.preview
           ? '预览中'
@@ -483,8 +483,8 @@ export function Career(props: Props) {
               </div>
             )}
             <div class="gf-wrap popover">
-              <button class="skland-pill" onClick={() => setPanel(panel === 'quick' ? '' : 'quick')}>
-                <i class="skland-dot" style={{ background: l.listening ? 'var(--win)' : 'var(--muted)' }} />
+              <button class="skland-pill" title={l.live?.captureWarning} onClick={() => setPanel(panel === 'quick' ? '' : 'quick')}>
+                <i class="skland-dot" style={{ background: l.live?.captureWarning ? '#fbbf24' : l.listening ? 'var(--win)' : 'var(--muted)' }} />
                 实时伴侣 · {status} ﹀
               </button>
               {panel === 'quick' && (
@@ -504,7 +504,7 @@ export function Career(props: Props) {
           onDownload={l.onUpdateDownload}
           onCancel={l.onUpdateCancel}
           onApply={l.onUpdateApply}
-          onRetry={l.onUpdateDownload}
+          onRetry={l.updateState?.repair ? l.onRepair : l.onUpdateDownload}
           onOpenUrl={l.onUpdateOpenUrl}
           onOpenNotes={() => setUpdateNotesOpen(true)}
           onDismiss={l.onDismissUpdate}

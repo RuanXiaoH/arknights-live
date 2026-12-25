@@ -26,6 +26,7 @@ import {
   normalizeCaptureBackend,
   npcapPresent,
 } from './capture';
+import { MatchHealth, countTcp, tcpCounts } from './capture-health';
 import { PcapngTail } from './pcapng-tail';
 import { FlowEvent, FlowTracker } from './flows';
 import { BattleLifecycleDetector, LifecycleOptions } from './lifecycle';
@@ -44,6 +45,7 @@ import type { Frame } from '../engine/engine';
 export type LivePhase = 'idle' | 'starting' | 'waiting' | 'playing' | 'finishing' | 'saved' | 'error';
 
 export interface LiveStatus {
+  captureWarning?: string;
   phase: LivePhase;
   message: string;
   /** 当前对局（或监听会话）目录 */
@@ -97,7 +99,7 @@ export interface StartOptions {
   /** 可选覆盖对局生命周期超时参数（主要用于测试） */
   lifecycle?: LifecycleOptions;
   /** 对局结束后按策略/盟约/通关情况生成语义文件名（不含扩展名） */
-  nameForRecord?: (frames: Frame[], seat: number, stamp: string) => string | null;
+  nameForRecord?: (frames: Frame[], seat: number, stamp: string, interrupted: boolean) => string | null;
   /** 对局结束后识别游戏数据版本写入记录头（如 V3_1_1） */
   versionForRecord?: (frames: Frame[]) => string | undefined;
   /** 可选运行日志回调（记录网卡/抓包进程/首批包与生命周期事件，绝不含原始包体）。 */
@@ -186,6 +188,11 @@ export class LiveSession extends EventEmitter {
   private loggedFirstRoomPkt = false;
   private loggedFirstFrame = false;
   private loggedEtwStats = false;
+  private etwSnapshot?: string;
+  private usingEtw = false;
+  private health?: MatchHealth;
+  // Session totals before ACK filtering. Proxy frames are included in MatchHealth, not port totals.
+  private directTcp = { battle: tcpCounts(), room: tcpCounts() };
   private detectedLocalProxy: string | null = null;
   private detectedLoopbackKind: string | null = null;
   private warnedProxyLoopbackOff = false;
@@ -224,6 +231,7 @@ export class LiveSession extends EventEmitter {
 
   private emitStatus(message?: string, phase?: LivePhase): void {
     if (phase) this.status.phase = phase;
+    if (this.status.phase !== 'playing') delete this.status.captureWarning;
     if (message) this.status.message = message;
     this.emit('status', this.current);
   }
@@ -259,6 +267,9 @@ export class LiveSession extends EventEmitter {
     this.loggedFirstRoomPkt = false;
     this.loggedFirstFrame = false;
     this.loggedEtwStats = false;
+    this.etwSnapshot = undefined;
+    this.health = undefined;
+    this.directTcp = { battle: tcpCounts(), room: tcpCounts() };
     this.detectedLocalProxy = null;
     this.detectedLoopbackKind = null;
     this.warnedProxyLoopbackOff = false;
@@ -475,6 +486,7 @@ export class LiveSession extends EventEmitter {
           : isEtwMode
             ? 'etw'
             : 'npcap';
+      this.usingEtw = actualBackend === 'etw';
       this.log('info', 'capture running', {
         backend: actualBackend,
         loopback: this.detectedLoopbackKind,
@@ -604,11 +616,16 @@ export class LiveSession extends EventEmitter {
         const ip = l3Of(pkt.linktype, pkt.data);
         const tcp = tcpOf(ip);
         if (!tcp) continue;
+        const toBattle = this.flows.ports.has(tcp.dport);
+        const fromBattle = this.flows.ports.has(tcp.sport);
+        if (toBattle || fromBattle) {
+          countTcp(this.directTcp.battle, toBattle, tcp.payload.length);
+        } else if (this.roomFlows && (this.roomFlows.ports.has(tcp.dport) || this.roomFlows.ports.has(tcp.sport))) {
+          countTcp(this.directTcp.room, this.roomFlows.ports.has(tcp.dport), tcp.payload.length);
+        }
         // 保留负载包与 SYN/FIN/RST 控制包，供序列号对齐和连接断开检测
         if (!tcp.payload.length && (tcp.flags & 0x07) === 0) continue;
 
-        const toBattle = this.flows.ports.has(tcp.dport);
-        const fromBattle = this.flows.ports.has(tcp.sport);
         if (!toBattle && !fromBattle) {
           let handledRoomPort = false;
           // 房间服分轨（6000-6009）：仅在 waiting 态抽取赛前 Ban 位帧，完全不触碰战斗服状态机
@@ -843,7 +860,8 @@ export class LiveSession extends EventEmitter {
     ) {
       this.lastCaptureHealthAt = now;
       const cst = this.capture.status();
-      if (cst.status === 'running' && cst.etwStats && !this.loggedEtwStats) {
+      if (cst.etwStats) this.etwSnapshot = cst.etwStats;
+      if (cst.status === 'running' && cst.etwStats && !cst.etwWarmup && !this.loggedEtwStats) {
         this.loggedEtwStats = true;
         const pcapBytes = this.pcapSizeBytes();
         const empty = this.status.phase === 'waiting' && !this.loggedFirstRoomPkt && !this.loggedFirstBattlePkt &&
@@ -930,6 +948,8 @@ export class LiveSession extends EventEmitter {
         this.emit('frames', batch);
       }
     }
+
+    if (this.status.phase === 'playing') this.checkMatchHealth(batch, now);
 
     // waiting 态下没有活跃连接时，丢弃可能来自上一局的残留控制包
     if (
@@ -1154,9 +1174,33 @@ export class LiveSession extends EventEmitter {
     }
   }
 
+  private reportHealth(reason: string, warn = false): void {
+    this.log(warn ? 'warn' : 'info', 'capture diagnostics', {
+      reason, matchIndex: this.matchCount, matchFrames: this.health && { ...this.health.frames },
+      sessionDirectTcp: { battle: { ...this.directTcp.battle }, room: { ...this.directTcp.room } },
+      sessionEtw: this.etwSnapshot,
+    });
+  }
+
+  private checkMatchHealth(batch: readonly Frame[], now: number): void {
+    const reason = this.health?.sample(batch, now);
+    if (!reason) return;
+    const warning = reason === 'one-way' || reason === 'persistent';
+    this.reportHealth(reason, warning);
+    if (reason === 'one-way') {
+      this.status.captureWarning = '监听异常：近期仅解析到上行数据，无法同步棋盘和战况。' +
+        (this.usingEtw ? '建议切换到 Npcap 并选择实际联网的网卡。' : '请检查所选网卡或切换到 Windows 免驱模式。');
+      this.emitStatus();
+    } else if (reason === 'recovered') {
+      delete this.status.captureWarning;
+      this.emitStatus();
+    }
+  }
+
   private onMatchStart(midJoin = false, detail = '对局开始', activeStartFlows?: ReadonlySet<string>): void {
     if (this.status.phase === 'playing' || this.status.phase === 'finishing' || this.stopping) return;
     this.matchCount += 1;
+    this.health = new MatchHealth(Date.now());
     if (this.matchCount === 1) {
       this.matchStamp = this.stamp;
       this.matchDir = this.captureDir;
@@ -1210,6 +1254,8 @@ export class LiveSession extends EventEmitter {
 
   private onMatchEnd(detail = '对局结束，正在收尾'): void {
     if (this.matchFinalizing || this.stopping) return;
+    this.reportHealth('match-end');
+    this.health = undefined;
     this.log('info', 'match end', {
       matchIndex: this.matchCount,
       detail,
@@ -1259,7 +1305,7 @@ export class LiveSession extends EventEmitter {
     let base = `${stamp}_live`;
     if (this.opts.nameForRecord) {
       try {
-        const suggested = this.opts.nameForRecord(frames, seat, stamp);
+        const suggested = this.opts.nameForRecord(frames, seat, stamp, interrupted);
         if (suggested && suggested.trim()) base = suggested.trim();
       } catch {
         /* 命名回退到默认时间戳 */
@@ -1452,6 +1498,7 @@ export class LiveSession extends EventEmitter {
       }
       if (this.capture) {
         const st = await this.capture.stop();
+        if (st.etwStats) this.etwSnapshot = st.etwStats;
         this.status.capture = { status: st.status, pcap: st.pcap, detail: st.detail };
       }
       this.grabber?.close();
@@ -1459,6 +1506,8 @@ export class LiveSession extends EventEmitter {
 
       // 抓包器已刷盘退出，再读完残留字节
       this.drainPcap([]);
+      this.health?.sample(this.frameBuffer, Date.now());
+      this.reportHealth('session-stop');
 
       const dir = this.matchDir || this.captureDir;
       const stamp = this.matchStamp || this.stamp;

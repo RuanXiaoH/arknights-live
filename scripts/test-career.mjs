@@ -23,6 +23,7 @@ assert(matchesQuery({...row, bonds:[{name:'精准'}]}, '精准'));
 assert(!matchesQuery(row, '不存在'));
 assert.equal(rate([row]).value, null);
 assert.equal(localMatch(rec, {finalHp: 0}).result, 'loss');
+assert.equal(localMatch(rec, {finalHp: 10, bossDefeatedTeam: true}).result, 'loss');
 assert.equal(localMatch(rec).unavailable, true);
 
 const [round] = roundsOf({

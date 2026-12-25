@@ -32,6 +32,7 @@ let session, overlay, menu, trashed, shownCount = 0;
 class Window extends EventEmitter {
   webContents = { on() {}, send: (name, payload) => messages.push({ name, payload: structuredClone(payload) }) };
   isDestroyed() { return false; }
+  isFocused() { return true; }
   isMaximized() { return false; }
   isMinimized() { return false; }
   getBounds() { return display.workArea; }
@@ -52,7 +53,7 @@ class Tray extends EventEmitter {
   destroy() {}
 }
 const electron = {
-  app, BrowserWindow: Window, Tray,
+  app, BrowserWindow: Window, Tray, powerMonitor: new EventEmitter(),
   ipcMain: { handle: (name, handler) => ipc.set(name, handler) },
   screen: { getPrimaryDisplay: () => display, getDisplayMatching: () => display },
   globalShortcut: {

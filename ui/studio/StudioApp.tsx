@@ -452,11 +452,12 @@ export function StudioApp() {
     }
   };
 
-  const handleUpdateDownload = async () => {
-    if (!api?.updaterDownload) return;
+  const handleUpdateDownload = async (repair = false) => {
+    const start = repair ? api?.updaterRepair : api?.updaterDownload;
+    if (!start) return;
     setUpdateUi((prev) => ({ ...prev, applyError: '', dismissedKey: '', showErrorBar: true }));
     try {
-      const st = await api.updaterDownload();
+      const st = await start();
       if (st) setUpdateUi((prev) => reduceUpdaterDownloadResult(prev, st));
     } catch (err) {
       const msg = err instanceof Error ? err.message : '下载更新失败，请稍后重试';
@@ -561,6 +562,7 @@ export function StudioApp() {
     updateApplyError: updateUi.applyError,
     dismissedUpdateKey: updateUi.dismissedKey,
     showUpdateErrorBar: updateUi.showErrorBar,
+    onRepair: () => void handleUpdateDownload(true),
     onUpdateCheck: () => void handleUpdateCheck(),
     onUpdateDownload: () => void handleUpdateDownload(),
     onUpdateCancel: () => void handleUpdateCancel(),

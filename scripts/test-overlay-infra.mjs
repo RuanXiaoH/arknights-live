@@ -1454,6 +1454,23 @@ test('operator-avatars-coverage: 全量自选干员（含莫菲丝/罗兰/初旬
   assert.deepEqual(missing, [], `缺少干员头像：${missing.join(', ')}`);
 });
 
+test('updater-ui: 修复进度、同版重启、跨版本确认和出错重试', () => {
+  const { repairView, isUpdateBarVisible, getUpdateDismissKey } = updaterUiMod;
+  const st = { repair: true, currentVersion: '0.3.1', latestVersion: '0.3.1', filesDone: 2, filesTotal: 3 };
+  const scan = { ...st, status: 'checking' };
+  assert.equal(isUpdateBarVisible({ updateState: scan }), true);
+  assert.equal(repairView(scan).action, 'cancel');
+  assert.match(repairView(scan).hint, /2 \/ 3/);
+  assert.equal(repairView({ ...st, status: 'error' }).action, 'repair');
+  assert.equal(repairView({ ...st, status: 'up-to-date' }).label, '重新检查');
+  const ready = { ...st, status: 'ready' };
+  assert.equal(repairView(ready).label, '重启并修复');
+  assert.equal(repairView({ ...ready, deferredReason: '等待对局结束' }).hint, '等待对局结束');
+  assert.notEqual(getUpdateDismissKey(ready), getUpdateDismissKey({ ...ready, repair: false }));
+  assert.equal(repairView({ ...ready, repair: false }).disabled, true);
+  assert.equal(repairView({ ...st, status: 'available', latestVersion: '0.3.2' }).label, '更新并修复');
+});
+
 test('updater-ui: 主动下载失败错误条保活、对局延后自动清理与阶段维度稍后关闭', () => {
   const {
     INITIAL_UPDATER_UI_STATE,

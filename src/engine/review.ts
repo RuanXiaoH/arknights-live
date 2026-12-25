@@ -7,6 +7,7 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { FinanceLedger, type Finance } from './finance';
+import { localResult } from './match-result';
 import type { AssistanceView } from './assistance';
 import type { AttributionSummaryView } from './attribution';
 import { baseChessKey, chessName, cleanChessText, type ChessData } from './chess';
@@ -233,6 +234,7 @@ export interface LocalHistoryMatchItem {
   bondDetails: Array<{ id: string; name: string; stack: number | null }>;
   bondAbbr: string;
   cleared: boolean;
+  bossDefeatedTeam?: boolean;
   maxRound: number;
   topBondId: string;
   topBondName: string;
@@ -245,9 +247,9 @@ export interface LocalHistorySummary {
   totalMatches: number;
   sameBuildCount: number;
   wins: number;
-  winRate: number;
+  winRate: number | null;
   sameBuildWins: number;
-  sameBuildWinRate: number;
+  sameBuildWinRate: number | null;
   bestStackBond: string;
   bestStack: number;
   bestBossDamage: number;
@@ -332,6 +334,7 @@ export interface MatchReview {
     maxRound: number;
     interrupted?: boolean;
     cleared: boolean;
+    bossDefeatedTeam?: boolean;
     finalHp: number | null;
     finalTerm: number | null;
     videoFile: string | null;
@@ -483,7 +486,6 @@ interface RoundBucket {
   bossName: string | null;
   bossId: string | null;
   bossEnemyId: string | null;
-  bossHpFinal: number | null;
   peakBondStacks: Map<string, number>;
   events: ReviewEvent[];
   decisions: Array<{ kind: string; pick: string; detail: string; alternatives: string[] }>;
@@ -524,7 +526,6 @@ export function buildMatchReview(record: MatchRecord, rawChess: ChessData, asset
         bossName: null,
         bossId: null,
         bossEnemyId: null,
-        bossHpFinal: null,
         peakBondStacks: new Map<string, number>(),
         events: [],
         decisions: [],
@@ -592,7 +593,6 @@ export function buildMatchReview(record: MatchRecord, rawChess: ChessData, asset
         b.bossName = st.boss.name;
         b.bossId = st.boss.id;
         b.bossEnemyId = st.boss.enemyId || null;
-        if (st.boss.hp != null) b.bossHpFinal = st.boss.hp;
       }
       for (const c of st.covenants || []) {
         if (c.active && c.stack && c.stackCount != null) {
@@ -1338,12 +1338,12 @@ export function buildMatchReview(record: MatchRecord, rawChess: ChessData, asset
     });
   }
 
-  const lastBossBucket = [...sortedBuckets].reverse().find((b) => b.round > normalMax);
   const finalHp = finalSnapshot.hp ?? finalRound?.summary.hpEnd ?? null;
-  const cleared = Boolean(
-    (lastBossBucket && lastBossBucket.bossHpFinal === 0) ||
-    (lastRound >= normalMax + 1 && (finalHp == null || finalHp > 0)),
-  );
+  // 只认结算回合，避免把上一关击杀或残留的个人生命当作通关。
+  const boss = !record.header.interrupted && finalSnapshot.phase === 'result' &&
+    finalSnapshot.boss?.round === lastRound ? finalSnapshot.boss : null;
+  const cleared = boss?.hp === 0;
+  const bossDefeatedTeam = boss?.teamHp === 0 && boss.hp != null && boss.hp > 0;
 
   const profileBySeat = new Map<number, PlayerProfileView | null>();
   for (const st of [finalSnapshot, finalBoardState, ...rounds.map((r) => r.preBattleState)]) {
@@ -1377,7 +1377,8 @@ export function buildMatchReview(record: MatchRecord, rawChess: ChessData, asset
       mySeat,
       maxRound: lastRound,
       interrupted: record.header.interrupted,
-      cleared: !record.header.interrupted && cleared,
+      cleared,
+      bossDefeatedTeam,
       finalHp,
       finalTerm: finalSnapshot.term ?? finalRound?.summary.term ?? null,
       videoFile: findCompanionVideo(record.file),
@@ -1607,10 +1608,11 @@ export function suggestRecordName(
       ? sanitizeToken(picked[0].name)
       : picked.map((b) => BOND_ABBR[b.id] || b.name.slice(0, 1)).join('');
 
-  const outcome = review.meta.cleared
+  const result = localResult(review.meta);
+  const outcome = result === 'win'
     ? '通关'
     : review.meta.maxRound > 0
-      ? `R${review.meta.maxRound}止步`
+      ? `R${review.meta.maxRound}${result === 'loss' ? '止步' : '未判定'}`
       : '未开局';
 
   return [stamp, strategy, bondText, outcome].filter(Boolean).join('_');
@@ -1729,6 +1731,7 @@ export function briefFromReview(rev: MatchReview): CachedMatchBrief['item'] {
     bondDetails,
     bondAbbr,
     cleared: rev.meta.cleared,
+    bossDefeatedTeam: rev.meta.bossDefeatedTeam,
     maxRound: rev.meta.maxRound,
     topBondId: primaryBondId,
     topBondName,
@@ -1793,8 +1796,10 @@ export function summarizeLocalHistory(
   };
 
   let wins = 0;
+  let decided = 0;
   let sameBuildCount = 0;
   let sameBuildWins = 0;
+  let sameBuildDecided = 0;
   let bestStack = 0;
   let bestStackBond = curBrief.topBondName;
   let bestBossDamage = 0;
@@ -1802,10 +1807,13 @@ export function summarizeLocalHistory(
   const recentAll: LocalHistoryMatchItem[] = [];
   for (const it of items) {
     const same = isSameBuild(it);
-    if (it.cleared) wins++;
+    const result = localResult(it);
+    if (result !== 'unknown') decided++;
+    if (result === 'win') wins++;
     if (same) {
       sameBuildCount++;
-      if (it.cleared) sameBuildWins++;
+      if (result !== 'unknown') sameBuildDecided++;
+      if (result === 'win') sameBuildWins++;
       if (it.topStack > bestStack) {
         bestStack = it.topStack;
         bestStackBond = it.topBondName;
@@ -1833,6 +1841,7 @@ export function summarizeLocalHistory(
       bondDetails: it.bondDetails,
       bondAbbr: it.bondAbbr,
       cleared: it.cleared,
+      bossDefeatedTeam: it.bossDefeatedTeam,
       maxRound: it.maxRound,
       topBondId: it.topBondId,
       topBondName: it.topBondName,
@@ -1861,9 +1870,9 @@ export function summarizeLocalHistory(
     totalMatches,
     sameBuildCount,
     wins,
-    winRate: totalMatches > 0 ? Math.round((wins / totalMatches) * 100) : 0,
+    winRate: decided > 0 ? Math.round((wins / decided) * 100) : null,
     sameBuildWins,
-    sameBuildWinRate: sameBuildCount > 0 ? Math.round((sameBuildWins / sameBuildCount) * 100) : 0,
+    sameBuildWinRate: sameBuildDecided > 0 ? Math.round((sameBuildWins / sameBuildDecided) * 100) : null,
     bestStackBond,
     bestStack,
     bestBossDamage,
