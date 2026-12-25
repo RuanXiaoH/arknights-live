@@ -702,4 +702,31 @@ if (!hasArchive) {
   }
 }
 
+// 重点断言 11：开战前最后一次换位没赶上时，休整结束的叠层按服务器实际站位归因
+{
+  const { parseGamePhase } = require('../dist/engine/parsers');
+  const rec = readRecord(resolveFixtureRecord('fixture-v3_1_1-single-full.jsonl'));
+  const { frames } = rec;
+  const data = resolveChessData(latest, rec);
+  const seat = detectSeat(frames);
+  const run = (list) => {
+    const eng = new LiveEngine(data, seat ?? 4, seat !== null);
+    for (const f of list) eng.push(f);
+    return eng.current.covenantAttribution;
+  };
+  const full = run(frames);
+  for (const round of [7, 12]) {
+    const start = frames.findIndex((f) => {
+      const p = f.dir === 's2c' && f.msg === 302 ? parseGamePhase(f.data) : null;
+      return p?.round === round && p.phase === 'battle';
+    });
+    // 用本回合倒数第二次的站位，冒充一次服务器没有接受的换位
+    const moves = frames.slice(0, start).filter((f) => f.dir === 'c2s' && f.msg === 327);
+    const late = { ...moves.at(-2), t: frames[start].t };
+    assert(!late.data.equals(moves.at(-1).data), `R${round} 最后两次换位应不同`);
+    assert.deepEqual(run([...frames.slice(0, start), late, ...frames.slice(start)]), full,
+      `R${round} 没赶上的换位不应影响归因`);
+  }
+}
+
 console.log(`PASS test-attribution: ${records.length} 局全部守恒，累计 ${totalTracked} 层（验证精确 ${totalVerified} 层 + Boss 战 ${totalBoss} 层，残差 ${totalResidual} 层）`);

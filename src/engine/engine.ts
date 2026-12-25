@@ -2027,6 +2027,11 @@ export class LiveEngine {
       const nextRosterSnap = mine
         ? this.buildAttrRoster(segToRoster(mine), mine.units.length ? mine.units : this.layout)
         : this.lastServerRoster;
+      // 开战前最后一次换位（c2s:327）可能没赶上，服务器仍按旧站位结算休整结束，这里以本包的站位为准。
+      const enteringBattle = nextPhaseForAttr === 'battle' && prevPhaseBeforeSync !== 'battle';
+      const prevRosterSnap = enteringBattle && this.lastServerRoster && mine?.units.length
+        ? this.reapplyLayoutToAttrRoster(this.lastServerRoster, mine.units)
+        : this.lastServerRoster;
       if (bonds) {
         this.attributor.onBondSync({
           source: '302',
@@ -2035,7 +2040,7 @@ export class LiveEngine {
           isNewRound,
           prevPhase: prevPhaseBeforeSync,
           nextPhase: nextPhaseForAttr,
-          prevRoster: this.lastServerRoster,
+          prevRoster: prevRosterSnap,
           nextRoster: nextRosterSnap,
         });
         this.state.covenantAttribution = this.attributor.snapshot();
