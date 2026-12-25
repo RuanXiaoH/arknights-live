@@ -641,18 +641,18 @@ if (!hasArchive) {
     const first = frames.find((f) => f.dir === 's2c' && f.msg === 300);
     const tail = parseChessSyncTail(first.data, new Set(Object.keys(data.enemyPool.types)));
     const off = tail.byteOffset - first.data.byteOffset;
+    let seedAt = 0;
+    for (let i = 0; i < 4; i++) seedAt += 2 + first.data.readUInt16BE(seedAt);
     // 重连时服务器不单独发 302，而是把它嵌在重发的 300 里
     const reconnect = (f, seed) => {
       const head = Buffer.from(first.data.subarray(0, off));
       if (seed) head[seedAt] ^= 0xff;
       return { ...f, msg: 300, data: Buffer.concat([head, f.data, first.data.subarray(off + tail.length)]) };
     };
-    let seedAt = 0;
-    for (let i = 0; i < 4; i++) seedAt += 2 + first.data.readUInt16BE(seedAt);
-    const syncAt = (round, phase) => {
+    const syncAt = (round, phase, code) => {
       const i = frames.findIndex((f) => {
         const p = f.dir === 's2c' && f.msg === 302 ? parseGamePhase(f.data) : null;
-        return p?.round === round && p.phase === phase;
+        return p?.round === round && p.phase === phase && (code == null || p.code === code);
       });
       assert(i > 0, `${name} 应有 R${round} ${phase} 的 302`);
       return i;
@@ -667,6 +667,10 @@ if (!hasArchive) {
       }
       return { at, end: eng.current.covenantAttribution };
     };
+    const gainedAfter = ({ at, end }) => end.bonds.flatMap((b) => b.sources.map((x) => {
+      const before = at.bonds.find((y) => y.bondId === b.bondId)?.sources.find((y) => y.key === x.key)?.stacks ?? 0;
+      return `${b.name}·${x.name}·${x.key} +${x.stacks - before}`;
+    })).filter((x) => !x.endsWith(' +0')).sort();
     const full = run(frames).end;
 
     for (const [round, phase] of [[5, 'prep'], [9, 'battle'], [14, 'prep'], [15, 'battle']]) {
@@ -676,6 +680,13 @@ if (!hasArchive) {
       assert.deepEqual(run(list).end, full, `${name} R${round} ${phase} 重连后归因应与不断线一致`);
     }
 
+    // 同回合正式休整（code=3）中途重连：不应二次触发 SERVER_PREP_START
+    {
+      const p8 = syncAt(8, 'prep', 3);
+      const list = [...frames.slice(0, p8 + 1), reconnect(frames[p8]), ...frames.slice(p8 + 1)];
+      assert.deepEqual(run(list).end, full, `${name} R8 code=3 中途重连不应重复触发 prep_start`);
+    }
+
     // 掉线跨过整个休整，重连时已在下一场战斗：重连前的来源保留，重连后的归因不受上一场战斗影响
     for (const round of [8, 13]) {
       const i = syncAt(round, 'battle');
@@ -683,11 +694,7 @@ if (!hasArchive) {
       const back = reconnect(frames[j]);
       const skipped = run([...frames.slice(0, i + 1), back, ...frames.slice(j + 1)], back);
       const normal = run(frames, frames[j]);
-      const gained = ({ at, end }) => end.bonds.flatMap((b) => b.sources.map((x) => {
-        const before = at.bonds.find((y) => y.bondId === b.bondId)?.sources.find((y) => y.key === x.key)?.stacks ?? 0;
-        return `${b.name}·${x.name}·${x.key} +${x.stacks - before}`;
-      })).filter((x) => !x.endsWith(' +0')).sort();
-      assert.deepEqual(gained(skipped), gained(normal), `${name} R${round}→R${round + 1} 重连后的来源应与不断线一致`);
+      assert.deepEqual(gainedAfter(skipped), gainedAfter(normal), `${name} R${round}→R${round + 1} 重连后的来源应与不断线一致`);
       for (const b of skipped.end.bonds) {
         assert.equal(b.baseline, 0, `${name} ${b.name} 重连不应产生 baseline`);
         assert.equal(b.sources.reduce((n, x) => n + x.stacks, 0), b.total);
@@ -695,10 +702,102 @@ if (!hasArchive) {
       }
     }
 
+    // R14 Boss 战斗断线 → R15 Boss 开战重连：R15 确定性 prep_fin 不得被误归为 R14 Boss 叠层
+    {
+      const r14b = syncAt(14, 'battle');
+      const r15b = syncAt(15, 'battle');
+      const back = reconnect(frames[r15b]);
+      const skipped = run([...frames.slice(0, r14b + 1), back, ...frames.slice(r15b + 1)], back);
+      const normal = run(frames, frames[r15b]);
+      const bossTotal = (s) => s.bonds.reduce((n, b) => n + b.sources.filter((x) => x.kind === 'boss').reduce((m, x) => m + x.stacks, 0), 0);
+      const prepFinTotal = (s) => s.bonds.reduce((n, b) => n + b.sources.reduce((m, x) => m + (x.channels.prep_fin ?? 0), 0), 0);
+      assert(bossTotal(normal.at) > 0, `${name} R14 应有真实 Boss 叠层`);
+      assert(bossTotal(skipped.at) <= bossTotal(normal.at),
+        `${name} R14→R15 跨休整重连时 R14 Boss 叠层(${bossTotal(skipped.at)})不得吞并 R15 休整叠层(正常=${bossTotal(normal.at)})`);
+      if (prepFinTotal(normal.at) > prepFinTotal(run(frames, frames[r14b]).at)) {
+        assert(prepFinTotal(skipped.at) > prepFinTotal(run(frames, frames[r14b]).at),
+          `${name} R14→R15 跨休整重连应将 R15 确定性 prep_fin 归入 prep_fin 而非 R14 Boss`);
+      }
+      const r14NormalTotal = Object.values(normal.at.roundHistory.find((r) => r.round === 14)?.totals ?? {}).reduce((a, b) => a + b, 0);
+      const r14SkippedTotal = Object.values(skipped.at.roundHistory.find((r) => r.round === 14)?.totals ?? {}).reduce((a, b) => a + b, 0);
+      assert(r14SkippedTotal <= r14NormalTotal,
+        `${name} R14 曲线总层数(${r14SkippedTotal})不应包含 R15 确定性休整叠层(正常=${r14NormalTotal})`);
+    }
+
+    // 休整期断线跨回合直接重连到下一场战斗（R8 prep → R9 battle）：不得用无界弹性 prep_fin 把未观测回合虚归为 verified
+    {
+      const p8 = syncAt(8, 'prep', 3);
+      const b9 = syncAt(9, 'battle');
+      const back = reconnect(frames[b9]);
+      const skipped = run([...frames.slice(0, p8 + 1), back, ...frames.slice(b9 + 1)], back);
+      const normal = run(frames, frames[b9]);
+      assert(skipped.at.totalResidual > 0, `${name} R8 prep→R9 battle 跳整场战斗重连应诚实产生跨回合残差`);
+      assert.deepEqual(gainedAfter(skipped), gainedAfter(normal), `${name} R8 prep→R9 battle 重连后的来源应与不断线一致`);
+      for (const b of skipped.end.bonds) {
+        assert.equal(b.baseline, 0, `${name} R8 prep→R9 battle 不应产生 baseline`);
+        assert.equal(b.sources.reduce((n, x) => n + x.stacks, 0), b.total);
+      }
+    }
+
+    // 跨多回合重连（R8 battle → R10 prep）：旧战斗应干净退出，后续回合归因与不断线一致
+    {
+      const b8 = syncAt(8, 'battle');
+      const p10 = syncAt(10, 'prep');
+      const back = reconnect(frames[p10]);
+      const skipped = run([...frames.slice(0, b8 + 1), back, ...frames.slice(p10 + 1)], back);
+      const normal = run(frames, frames[p10]);
+      assert.deepEqual(gainedAfter(skipped), gainedAfter(normal), `${name} R8 battle→R10 prep 重连后的来源应与不断线一致`);
+      for (const b of skipped.end.bonds) {
+        assert.equal(b.baseline, 0, `${name} R8→R10 不应产生 baseline`);
+        assert.equal(b.sources.reduce((n, x) => n + x.stacks, 0), b.total);
+      }
+    }
+
+    if (name === 'fixture-v3_1_1-multi-full') {
+      // waiting 阶段（c2s:311 后，已累计 R8 c2s:339）同回合重连收到 R8 battle 302：不得清空 battle339Fixed
+      const b8 = syncAt(8, 'battle');
+      const finish8 = frames.findIndex((f, idx) => idx > b8 && f.dir === 'c2s' && f.msg === 311);
+      assert(finish8 > b8, 'multi-full R8 应有 c2s:311');
+      const withWaitingReconnect = [...frames.slice(0, finish8 + 1), reconnect(frames[b8]), ...frames.slice(finish8 + 1)];
+      assert.deepEqual(run(withWaitingReconnect).end, full, 'R8 waiting 同回合重连不应清空 c2s:339 或产生残差');
+
+      // R8 assist 结过账后跳过 R9 休整直入 R9 battle：应结算 R9 prep_start + prep_fin，严格 0 残差且与不断线一致
+      const a8 = syncAt(8, 'assist');
+      const b9 = syncAt(9, 'battle');
+      const back9 = reconnect(frames[b9]);
+      const afterAssist = run([...frames.slice(0, a8 + 1), back9, ...frames.slice(b9 + 1)], back9);
+      const normal9 = run(frames, frames[b9]);
+      assert.equal(afterAssist.at.totalResidual, 0, 'R8 assist→R9 battle 跨休整重连应严格 0 残差');
+      assert.deepEqual(gainedAfter(afterAssist), gainedAfter(normal9), 'R8 assist→R9 battle 重连后来源应与不断线一致');
+      const prepFinSum = (s) => s.bonds.reduce((n, b) => n + b.sources.reduce((m, x) => m + (x.channels.prep_fin ?? 0), 0), 0);
+      assert(prepFinSum(afterAssist.at) > prepFinSum(run(frames, frames[a8]).at), 'R8 assist→R9 battle 跨休整重连应计入 R9 prep_fin 确定性叠层');
+    }
+
     // 种子不同就是另一局，仍然从头开始记
     const k = syncAt(9, 'battle');
     const other = run([...frames.slice(0, k), reconnect(frames[k], true)]).end;
     assert(other.bonds.some((b) => b.baseline > 0) && other.bonds.every((b) => b.sources.length === 0));
+  }
+
+  // 开战前 SERVER_PREP_FIN 单位被消耗/合并从 mine.units 消失时，reapplyLayoutToAttrRoster(..., true) 不得误降为备战席
+  {
+    const eng = new LiveEngine(latest, 1, true);
+    const prev = {
+      board: [
+        { id: 101, chess: 1, name: '保留场上', av: '', lv: 1, golden: false, equipChesses: [], x: 2, y: 3, dn: 1 },
+        { id: 102, chess: 2, name: '被消耗单位', av: '', lv: 1, golden: false, equipChesses: [], x: 3, y: 3, dn: 1 },
+        { id: 103, chess: 3, name: '未上场单位', av: '', lv: 1, golden: false, equipChesses: [], x: 4, y: 3, dn: 1 },
+      ],
+      bench: [],
+      itemChesses: new Map(),
+    };
+    const mineUnits = [
+      { e: 101, x: 2, y: 4, d: 2, f: 0 },
+      { e: 103, x: 0, y: 0, d: 0, f: 0 },
+    ];
+    const next = eng.reapplyLayoutToAttrRoster(prev, mineUnits, true);
+    assert.deepEqual(next.board.map((u) => u.id), [101, 102], '消失单位 102 应保留在 board，101 应更新坐标');
+    assert.deepEqual(next.bench.map((u) => u.id), [103], '在 mine.units 中处于备战席的 103 应降入 bench');
   }
 }
 

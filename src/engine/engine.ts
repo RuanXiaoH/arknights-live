@@ -1400,8 +1400,8 @@ export class LiveEngine {
   private onChessTable(frame: Frame, out: Step[]): void {
     const header = parseChessHeader(frame.data);
     // 重连会重发棋子表，但不一定重发开局出怪计划。仅同一局保留计划和已观测的回合数据。
-    const sameMatch = header?.seed != null && header.seed === this.matchSeed
-      && header.modeId === this.state.modeId && header.mapId === this.state.mapId;
+    const sameMatch = Boolean(header?.seed) && header!.seed === this.matchSeed
+      && header!.modeId === this.state.modeId && header!.mapId === this.state.mapId;
     this.matchSeed = header?.seed;
     if (!sameMatch) {
       this.state.wavePlan = [];
@@ -1451,12 +1451,14 @@ export class LiveEngine {
     this.state.prepReady = false;
     this.lastReadyReqAt = 0;
     this.lastReadyReqVal = null;
-    this.bondSnapshot = null;
-    // 同一局重连不清空归因：重连前的来源仍然有效，下一张权威盟约表会接着上次的层数和阵容算差额。
+    // 同一局重连不清空归因与服务器层数快照：重连前的来源仍然有效，下一张权威盟约表会接着上次的层数和阵容算差额。
     if (!sameMatch) {
+      this.bondSnapshot = null;
       this.lastServerRoster = null;
       this.attributor.reset();
       this.state.covenantAttribution = null;
+    } else {
+      this.attributor.onReconnect();
     }
     this.state.predictedLayers = null;
     for (const p of parseChessPlayers(frame.data)) {
@@ -2027,10 +2029,10 @@ export class LiveEngine {
       const nextRosterSnap = mine
         ? this.buildAttrRoster(segToRoster(mine), mine.units.length ? mine.units : this.layout)
         : this.lastServerRoster;
-      // 开战前最后一次换位（c2s:327）可能没赶上，服务器仍按旧站位结算休整结束，这里以本包的站位为准。
-      const enteringBattle = nextPhaseForAttr === 'battle' && prevPhaseBeforeSync !== 'battle';
+      // 同回合休整转开战时，临战换位（c2s:327）可能没赶上，服务器仍按旧站位结算休整结束，这里以本包站位为准（不将已被消耗的单位降为备战席）。
+      const enteringBattle = !isNewRound && prevPhaseBeforeSync === 'prep' && nextPhaseForAttr === 'battle';
       const prevRosterSnap = enteringBattle && this.lastServerRoster && mine?.units.length
-        ? this.reapplyLayoutToAttrRoster(this.lastServerRoster, mine.units)
+        ? this.reapplyLayoutToAttrRoster(this.lastServerRoster, mine.units, true)
         : this.lastServerRoster;
       if (bonds) {
         this.attributor.onBondSync({
@@ -2040,6 +2042,7 @@ export class LiveEngine {
           isNewRound,
           prevPhase: prevPhaseBeforeSync,
           nextPhase: nextPhaseForAttr,
+          phaseCode: signal?.code,
           prevRoster: prevRosterSnap,
           nextRoster: nextRosterSnap,
         });
@@ -3571,20 +3574,35 @@ export class LiveEngine {
     return { board, bench, itemChesses };
   }
 
-  private reapplyLayoutToAttrRoster(prev: AttrRosterSnap, units: UnitPos[]): AttrRosterSnap {
+  private reapplyLayoutToAttrRoster(
+    prev: AttrRosterSnap,
+    units: UnitPos[],
+    preserveMissing = false,
+  ): AttrRosterSnap {
     const posById = new Map<number, UnitPos>();
+    const seenIds = new Set<number>();
     for (const u of units) {
-      if (u.f === 0 && u.x >= 1 && u.y >= 1) posById.set(u.e, u);
+      if (u.f !== 0) continue;
+      seenIds.add(u.e);
+      if (u.x >= 1 && u.y >= 1) posById.set(u.e, u);
     }
     const board: AttrUnitSnap[] = [];
     const bench: AttrUnitSnap[] = [];
-    for (const u of [...prev.board, ...prev.bench]) {
+    for (const u of prev.board) {
       const pos = posById.get(u.id);
-      if (pos) board.push({ ...u, x: pos.x, y: pos.y, dn: pos.d });
-      else {
+      if (pos) {
+        board.push({ ...u, x: pos.x, y: pos.y, dn: pos.d });
+      } else if (preserveMissing && !seenIds.has(u.id)) {
+        board.push(u);
+      } else {
         const { x: _x, y: _y, dn: _dn, ...rest } = u;
         bench.push(rest);
       }
+    }
+    for (const u of prev.bench) {
+      const pos = posById.get(u.id);
+      if (pos) board.push({ ...u, x: pos.x, y: pos.y, dn: pos.d });
+      else bench.push(u);
     }
     return { board, bench, itemChesses: prev.itemChesses };
   }
