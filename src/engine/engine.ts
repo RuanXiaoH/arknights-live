@@ -1100,7 +1100,7 @@ export class LiveEngine {
     const hpBySeat = new Map<number, number>();
     for (const pl of this.state.players) if (pl.hp != null) hpBySeat.set(pl.seat, pl.hp);
     for (const [s, prof] of this.playerProfiles.entries()) {
-      const pBandId = this.initialBandIdOf(s) || prof.initialBandId || null;
+      const pBandId = this.initialBandIdOf(s);
       if (pBandId && !matchBands.includes(pBandId)) matchBands.push(pBandId);
       if (s !== seat) {
         teammateBands.push({ seat: s, bandId: pBandId });
@@ -1439,7 +1439,7 @@ export class LiveEngine {
     this.state.plannedBosses = normalBoss || hiddenBoss ? { normal: normalBoss, hidden: hiddenBoss } : null;
     this.teammates.clear();
     this.playerProfiles.clear();
-    this.inferredBandBySeat.clear();
+    if (!sameMatch) this.inferredBandBySeat.clear();
     this.playerLoadouts.clear();
     this.playerLoadoutByKey.clear();
     this.baseKeyOf.clear();

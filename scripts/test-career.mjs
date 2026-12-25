@@ -170,6 +170,20 @@ assert.equal(
     }],
   });
   assert.deepEqual(r1.notes, ['指令 · 苏苏洛']);
+  const [r1ViaOfficial] = roundsOf({
+    meta: { modeId: 'mode_multi_normal', mySeat: 4 },
+    strategy: { band: '苏苏洛', name: '强制休整', switched: [] },
+    rounds: [{
+      round: 1, isBoss: false, preBattleState: { board: [], bench: [] },
+      summary: { activeBonds: [], commandBand: '苏苏洛', commandName: '强制休整' },
+      changes: { decisions: [], newElites: [], newEquips: [], commandChanged: '苏苏洛' },
+    }],
+  }, true);
+  assert.deepEqual(r1ViaOfficial.notes, ['指令 · 苏苏洛']);
+  assert.equal(
+    withOfficial([{ ...paired, strategy: '本地已识别新策略' }], [{ ...result, strategyId: 'band_future_999', initiator: '', strategyName: '未知策略' }])[0].strategy,
+    '本地已识别新策略',
+  );
 }
 console.log('PASS source pairing, conflicting costs, ambiguous matches, interruptions and settlement isolation');
 {

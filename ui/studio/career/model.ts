@@ -174,7 +174,10 @@ export function localHighlights(rows: Match[]) {
 }
 
 // Never use peakBonds or finalBonds as a substitute for a battle-start snapshot.
-export function roundsOf(review: MatchReview): Round[] {
+export function roundsOf(
+  review: MatchReview,
+  isRandomBand = review.strategy?.initialBandId === 'band_random',
+): Round[] {
   return review.rounds.map((r) => {
     const state = r.preBattleState;
     const unit = (u: ViewState['board'][number] | ViewState['bench'][number]) => ({
@@ -200,7 +203,7 @@ export function roundsOf(review: MatchReview): Round[] {
       ...defense(r, review.meta),
       bonds: r.summary.activeBonds.map((b) => ({ id: b.id, name: b.name, stack: b.stackCount })),
       notes: [
-        ...(review.strategy?.initialBandId === 'band_random'
+        ...(isRandomBand
           ? (() => {
               const cmdLabel = r.summary.commandBand || r.summary.commandName;
               return cmdLabel && cmdLabel !== '“追随者们”' && cmdLabel !== '好多委托！' ? ['指令 · ' + cmdLabel] : [];
@@ -392,11 +395,13 @@ export function withOfficial(local: Match[], recent: SklandRecordItem[]): Match[
   const joined = local.map((m): Match => {
     const official = merged.get(m.id);
     if (!official) return m;
-    const officialStrategy = official.strategyId ? resolveSklandStrategy(official) : '';
+    const authoritativeOfficialStrategy =
+      (official.strategyId ? bandNameById[official.strategyId] : '') || official.initiator || '';
+    const fallbackOfficialStrategy = official.strategyId ? resolveSklandStrategy(official) : '';
     return {
       ...m,
       official,
-      strategy: officialStrategy || m.strategy,
+      strategy: authoritativeOfficialStrategy || m.strategy || fallbackOfficialStrategy,
       result: official.unknownResult ? m.result : official.success ? 'win' : 'loss',
       // 本地有未归类差额时，以森空岛的整局消费为准。
       spent: m.spentGap ? (official.coinCost ?? m.spent) : (m.spent ?? official.coinCost),

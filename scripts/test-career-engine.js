@@ -30,18 +30,19 @@ assert.equal(income(4,10,'坎诺特').incomeKnown,false);
 assert.equal(income(4,0,'复奏').complete,true);
 assert.equal(income(15,13,'复奏').income[5],2);
 {
- // “追随者们”仅在单回合抽到坎诺特/老鲤时影响对应回合，不污染其他回合。
+ // “追随者们”单回合抽到坎诺特影响下回合结转；R1–R3 基础资金在二选一弹窗前已发放，抽到老鲤不应吞并开场额外金。
  const ledger=new FinanceLedger(chess,1);
  const add=(i,opening,closing)=>ledger.rows.set(i,{pending:[],value:{opening,closing,gap:0,expenses:[opening-closing,0,0,0,0],income:[0,0,0,0,0,0]}});
- add(1,4,2);add(2,7,3);add(3,6,0);add(4,7,0);
+ add(1,4,2);add(2,7,3);add(3,15,0);add(4,7,0);
  const mk=(n,cmd)=>({round:n,preBattleState:{command:cmd}});
  const r1=mk(1,{id:'aceffect_band_15',band:'坎诺特',name:'利滚利'});
  const r2=mk(2,{id:'aceffect_band_90',band:'苏苏洛',name:'强制休整'});
  const r3=mk(3,{id:'aceffect_band_8',band:'老鲤',name:'得闲饮茶'});
  const r4=mk(4,{id:'aceffect_band_90',band:'苏苏洛',name:'强制休整'});
- ledger.finish([r1,r2,r3,r4],'aceffect_band_15 aceffect_band_8');
+ ledger.finish([r1,r2,r3,r4],'');
  assert.equal(r2.finance.income[0],5,'R1 利滚利应只把余额 2 结转进 R2（7-2=5）');
- assert.equal(r3.finance.income[0],6,'R2 非利滚利，R3 为得闲饮茶基础 15（封顶到开场 6）');
+ assert.equal(r3.finance.income[0],6,'追随者们在 R3 抽到老鲤时基础资金仍按常规 R3=6 计算，不应误吞成 15');
+ assert.equal(r3.finance.income[5],9,'R3 剩余 9G 应归入其他收入而非基础资金');
  assert.equal(r4.finance.income[0],7,'R3 非利滚利，R4 不结转');
 }
 {
@@ -98,6 +99,19 @@ assert.equal(income(15,13,'复奏').income[5],2);
  assert.equal(bCross.current?.id,'aceffect_band_104');
  assert.equal(bCross.choices.length,0);
  assert.equal(bCross.choiceEvent,null);
+ // 截断包场景：前方干员标记（非合法状态尾）+ 合法 choices + skill_change_2 后缺 current，不得反噬清空合法 choices
+ const pTrunc=Buffer.concat([
+  enc('aceffect_band_90'),Buffer.from([0,0,0,0x7a]),
+  enc('aceffect_band_90'),Buffer.from([0,0]),
+  enc('aceffect_band_37'),Buffer.from([1,0]),
+  enc('skill_change_2'),Buffer.from([8,0,0,0,0,0,0,0,0,0,0]),
+ ]);
+ for(const mode of ['first','last']){
+  const bTrunc=parseCommandBlock(pTrunc,0,pTrunc.length,mode);
+  assert.equal(bTrunc.current,null,`mode=${mode} 截断缺 current 时不应把前方干员标记当成 current`);
+  assert.equal(bTrunc.choiceEvent,'skill_change_2',`mode=${mode} 应保留合法 choiceEvent`);
+  assert.deepEqual(bTrunc.choices.map(c=>c.id),['aceffect_band_90','aceffect_band_37'],`mode=${mode} 应保留合法 choices`);
+ }
 }
 console.log('PASS prefs, deferred and carried funds, known zero, missing carry, R15 remainder and command block parsing');
 {
@@ -317,4 +331,60 @@ if(!coopFiles.length)console.log('SKIP co-op edge cases: no record');
   }
   console.log(`PASS ${tested} real band_random record(s)${no300Sample?' (with and without s2c:300)':''}`);
  }else console.log('SKIP optional band_random fixtures');
+ // CI 必跑的合成帧端到端回归：基于公开样例（去掉 s2c:300）注入 skill_change_2 / aceffect_band_72，覆盖中途推断、队友隔离、早停过滤、review/brief/naming
+ {
+  const { resolveFixtureRecord } = require('./record-helper');
+  const { parseGamePhase } = require('../dist/engine/parsers');
+  const baseRec = readRecord(resolveFixtureRecord('fixture-v3_1_1-single-full.jsonl'));
+  const seat = detectSeat(baseRec.frames) ?? 4;
+  const enc=(str)=>{const b=Buffer.alloc(2+str.length);b.writeUInt16BE(str.length,0);b.write(str,2,'latin1');return b;};
+  const tail=(flag=1,cost=0,used=0,limit=0,cd=0)=>Buffer.from([flag,cost,used,limit,cd,0,0,0,1,0,0,0,1]);
+  const f306=(t,body)=>({t,dir:'s2c',msg:306,data:Buffer.concat([Buffer.from([seat,0,1,3,0,0,0,0]),body])});
+  const bodyChoose=Buffer.concat([
+   enc('aceffect_band_90'),Buffer.from([0,0]),
+   enc('aceffect_band_37'),Buffer.from([1,0]),
+   enc('skill_change_2'),Buffer.from([8,0,0,0,0,0,0,0,0,0,0]),
+   enc('aceffect_band_72'),tail(1,0,0,0,0),
+  ]);
+  const bodyPicked=Buffer.concat([enc('aceffect_band_90'),tail(1,0,0,1,0)]);
+  const swap71to72=(f)=>{
+   if(!f.data.includes('aceffect_band_71'))return f;
+   const buf=Buffer.from(f.data);
+   const src=Buffer.from('aceffect_band_71','latin1'),dst=Buffer.from('aceffect_band_72','latin1');
+   for(let p=buf.indexOf(src);p>=0;p=buf.indexOf(src,p+dst.length))dst.copy(buf,p);
+   return {...f,data:buf};
+  };
+  const no300Frames=baseRec.frames.filter(f=>f.msg!==300).map(swap71to72);
+  const r1BattleIdx=no300Frames.findIndex(f=>f.dir==='s2c'&&f.msg===302&&parseGamePhase(f.data)?.round===1&&parseGamePhase(f.data)?.phase==='battle');
+  assert(r1BattleIdx>0,'公开样例应包含 R1 battle 302');
+  const tBefore=no300Frames[r1BattleIdx].t-10;
+  const eng=new LiveEngine(chess,seat,true);
+  eng.push(f306(tBefore,bodyChoose));
+  assert.equal(eng.initialBandIdOf(seat),'band_random','应由 skill_change_2 / aceffect_band_72 推断本机为 band_random');
+  assert.equal(eng.initialBandIdOf(seat===1?2:1),null,'本机推断不得污染队友座位');
+  // 未选指令早停时 roundCommands 应过滤掉占位 aceffect_band_72
+  const earlyFrames=[...no300Frames.slice(0,r1BattleIdx),f306(tBefore,bodyChoose)];
+  const earlyRev=buildMatchReview({...baseRec,frames:earlyFrames},chess);
+  assert.equal(earlyRev.strategy?.initialBandId,'band_random');
+  assert.deepEqual(earlyRev.strategy?.roundCommands,[],'未选指令时 roundCommands 不应包含 aceffect_band_72');
+  // 选完指令进入 R1 战斗后主策略仍固定为“追随者们”，roundCommands 记录所选指令
+  const swap72to90=(f)=>{
+   if(!f.data.includes('aceffect_band_72'))return f;
+   const buf=Buffer.from(f.data);
+   const src=Buffer.from('aceffect_band_72','latin1'),dst=Buffer.from('aceffect_band_90','latin1');
+   for(let p=buf.indexOf(src);p>=0;p=buf.indexOf(src,p+dst.length))dst.copy(buf,p);
+   return {...f,data:buf};
+  };
+  const synFrames=[...no300Frames.slice(0,r1BattleIdx),f306(tBefore,bodyChoose),f306(tBefore+1,bodyPicked),swap72to90(no300Frames[r1BattleIdx])];
+  const synRev=buildMatchReview({...baseRec,frames:synFrames},chess);
+  const synBrief=briefFromReview(synRev);
+  assert.equal(synRev.strategy?.initialBandId,'band_random');
+  assert.equal(synRev.strategy?.band,'“追随者们”');
+  assert.deepEqual(synRev.strategy?.switched,[]);
+  assert.equal(synRev.strategy?.roundCommands?.[0]?.id,'aceffect_band_90','选完指令后 roundCommands 应记录当回合指令');
+  assert.equal(synBrief.openingBand,'“追随者们”');
+  assert.equal(synBrief.strategy,'“追随者们”');
+  assert.ok(suggestRecordName(synRev).includes('_“追随者们”_'));
+  console.log('PASS synthetic CI band_random end-to-end checks');
+ }
 }

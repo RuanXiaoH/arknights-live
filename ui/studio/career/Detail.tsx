@@ -501,14 +501,19 @@ export function MatchBar({ match: m, review, board, dev, synced, onReview, onBoa
     );
   const gaps = roundSpans(m.missing ?? []);
   const strategy = review?.strategy;
-  const isRandomBand = strategy?.initialBandId === 'band_random';
+  const isRandomBand = strategy?.initialBandId === 'band_random' || m.official?.strategyId === 'band_random';
   const titleText = isRandomBand
     ? m.strategy
     : strategy?.switched.length
       ? [...strategy.switched.map((s) => s.band), strategy.band].join(' → ')
       : m.strategy;
-  const titleTip = isRandomBand && strategy?.roundCommands?.length
-    ? `${m.strategy}：${strategy.roundCommands.map((c) => `R${c.round} ${c.band || c.name}`).join(' → ')}`
+  const randomRounds = strategy?.roundCommands?.length
+    ? strategy.roundCommands
+    : (review?.rounds ?? [])
+        .map((r) => ({ round: r.round, id: r.preBattleState.command?.id ?? '', band: r.summary.commandBand ?? '', name: r.summary.commandName ?? '' }))
+        .filter((c) => c.id !== 'aceffect_band_72' && (c.band || c.name));
+  const titleTip = isRandomBand && randomRounds.length
+    ? `${m.strategy}：${randomRounds.map((c) => `R${c.round} ${c.band || c.name}`).join(' → ')}`
     : titleText;
   const durationMs = review?.meta.durationMs ?? m.durationMs;
   const source = m.demo ? '' : m.official ? '森空岛已同步' : m.file && synced ? '森空岛未同步' : '';
@@ -569,7 +574,8 @@ const mmss = (ms: number) => {
   return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
 };
 export function Detail({ match: m, review, replay, error }: Props) {
-  const list = useMemo(() => m.demo ?? (review ? roundsOf(review) : []), [review, m.demo]);
+  const isRandomBand = review?.strategy?.initialBandId === 'band_random' || m.official?.strategyId === 'band_random';
+  const list = useMemo(() => m.demo ?? (review ? roundsOf(review, isRandomBand) : []), [review, m.demo, isRandomBand]);
   const last = list.at(-1);
   // 没录到开局时不知道模式，出现过协防就一定是联机。
   const coop = m.mode === '联机' || (!m.mode && list.some((r) => r.source?.summary.assist));

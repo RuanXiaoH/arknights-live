@@ -266,8 +266,8 @@ export class FinanceLedger {
       v.complete = v.difference === 0 && v.gap <= financeGapLimit;
       if (!v.incomeKnown) continue;
       let opening = v.opening - carry!;
-      const baseSrc = cmdText(r) ?? strategy;
-      const base = /得闲饮茶|band_lmlee|aceffect_band_8\b|^老鲤/.test(baseSrc) && n <= 3 ? (n === 3 ? 15 : 0) : Math.min(n + 3, 11);
+      // R1–R3 基础资金在进入休整（二选一弹窗前）即已发放，老鲤规则仅按开局策略判断，避免追随者们单回合抽到老鲤误吞开场金。
+      const base = /得闲饮茶|band_lmlee|aceffect_band_8\b|老鲤/.test(strategy) && n <= 3 ? (n === 3 ? 15 : 0) : Math.min(n + 3, 11);
       v.income[0] = Math.min(opening, base);
       opening -= v.income[0];
       if (

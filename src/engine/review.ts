@@ -1083,7 +1083,7 @@ export function buildMatchReview(record: MatchRecord, rawChess: ChessData, asset
       initialBandId: 'band_random',
       initialBand: bandName,
       switched: [],
-      roundCommands,
+      roundCommands: roundCommands.filter((c) => c.id !== 'aceffect_band_72'),
     };
   } else {
     if (initBand && (strategyHistory.length === 0 || strategyHistory[0].band !== initBand.name)) {

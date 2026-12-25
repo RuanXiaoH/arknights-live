@@ -985,21 +985,19 @@ export function parseCommandBlock(
       if (firstValid && choices.length && firstValid.at < choices[0].at) {
         picked = firstValid;
       } else {
-        picked = pool.find((t) => t.at > choiceEventAt) ?? pool[0] ?? null;
+        // 前方无合法状态尾时，只在 choiceEvent 之后找 current，避免前方干员标记反噬清空合法 choices
+        picked = pool.find((t) => t.at > choiceEventEnd) ?? null;
       }
     } else {
       picked = pool[0] ?? null;
     }
+  } else if (validCurrents.length) {
+    picked = validCurrents[validCurrents.length - 1];
+  } else if (choiceEventEnd >= 0) {
+    const after = rest.filter((t) => t.at > choiceEventEnd);
+    picked = after.length ? after[after.length - 1] : null;
   } else {
-    const pool = validCurrents.length ? validCurrents : rest;
-    if (validCurrents.length) {
-      picked = validCurrents[validCurrents.length - 1];
-    } else if (choiceEventEnd >= 0) {
-      const after = rest.filter((t) => t.at > choiceEventEnd);
-      picked = after.length ? after[after.length - 1] : (rest[rest.length - 1] ?? null);
-    } else {
-      picked = rest[rest.length - 1] ?? null;
-    }
+    picked = rest[rest.length - 1] ?? null;
   }
 
   // 若选中的 current 位于 choice block 之前，则丢弃错位的 choice block
