@@ -34,7 +34,10 @@ export interface Round {
   hpLoss?: number | null;
   saved?: number;
   through?: number;
+  /** 点亮的盟约 */
   bonds: Bond[];
+  /** 所有能叠层的盟约，没点亮的也在内；这一回合没有同步到盟约数据时没有这一项 */
+  layers?: Bond[];
   hp?: number | null;
   tier?: number | null;
   gold?: number | null;
@@ -203,6 +206,9 @@ export function roundsOf(
       tier: r.summary.term,
       ...defense(r, review.meta),
       bonds: r.summary.activeBonds.map((b) => ({ id: b.id, name: b.name, stack: b.stackCount })),
+      layers: state.covenants?.some((c) => c.source === 'server')
+        ? state.covenants.filter((c) => c.stack).map((c) => ({ id: c.id, name: c.name, stack: c.stackCount ?? 0 }))
+        : undefined,
       notes: [
         ...(isRandomBand
           ? (() => {
@@ -219,9 +225,11 @@ export function roundsOf(
   });
 }
 
+/** 开战时的层数，不管盟约有没有点亮；没打到开战的回合用休整期最后的层数。没有数据时是 null。 */
 export function layerValue(r: Round, name: string, peak: boolean) {
   if (peak) return r.source?.summary.peakBonds.find((b) => b.name === name)?.stackCount ?? null;
-  if (r.state && r.state.phase !== 'battle') return null;
+  // 同步过却没列出来的盟约，既没有成员也没有层数。
+  if (r.layers) return r.layers.find((b) => b.name === name)?.stack ?? 0;
   return r.bonds.find((b) => b.name === name)?.stack ?? null;
 }
 

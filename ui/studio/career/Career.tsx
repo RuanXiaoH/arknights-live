@@ -9,7 +9,8 @@ import { UpdateBar } from '../components/UpdateBar';
 import { UpdateNotesModal } from '../components/UpdateNotesModal';
 import { GuidePage } from './GuidePage';
 import type { RecordSummary } from '../types';
-import { Detail, MatchBar } from './Detail';
+import { Detail } from './Detail';
+import { MatchBar } from './MatchBar';
 import { Overview } from './Overview';
 import { BondIcon, Strategy } from './Visuals';
 import { withOfficial, localMatch, matchesQuery, resultText, rate, roundSpans, type Match } from './model';
@@ -18,6 +19,7 @@ import './base.css';
 import './components.css';
 import './overview.css';
 import './match.css';
+import './review.css';
 import './settings.css';
 import './studio-career.css';
 
@@ -625,43 +627,29 @@ export function Career(props: Props) {
                         if (m.file) void window.api?.recordContextMenu(m.file);
                       }}
                     >
-                      <div class="match-card-main">
-                        <Strategy name={m.strategy} size={36} />
-                        <div class="match-card-body">
-                          <div class="match-row-top">
-                            <div class="match-title">{m.strategy}</div>
-                            <div class="match-right-status">
-                              <span class={'match-result ' + m.result}>
-                                {m.interrupted ? '中断保存' : resultText[m.result]}
-                              </span>
-                              <span class="match-round num">R{m.max || '—'}</span>
-                            </div>
-                          </div>
-                          <div class="match-meta">
-                            {[m.mode, m.difficulty, m.date.slice(5)].filter(Boolean).map((n) => (
-                              <span class="match-meta-item">{n}</span>
-                            ))}
-                          </div>
-                        </div>
+                      <div class="match-strategy">
+                        <Strategy name={m.strategy} size={56} />
+                        <div class="match-title">{m.strategy}</div>
                       </div>
-                      <div class="match-row-covs">
-                        <div class="match-cov-icons">
-                          {m.bonds.slice(0, 4).map((b) => (
-                            <BondIcon bond={b} size={22} />
-                          ))}
-                          {m.bonds.length > 4 && <span class="match-cov-more">+{m.bonds.length - 4}</span>}
-                        </div>
-                        <div class="match-card-badges">
-                          {m.missing && (
-                            <span class="tag tag-warn" title={'没有录到 ' + roundSpans(m.missing)}>
-                              记录不全
-                            </span>
-                          )}
-                          {m.file && !examples && !m.unavailable && !m.missing && <span class="tag ok">抓包</span>}
-                          {m.file && m.unavailable && !loading && <span class="tag tag-warn">待检查</span>}
-                          {examples && <span class="match-demo-mini">演示</span>}
-                          {!m.file && !examples && <span class="match-summary-only">仅概要</span>}
-                        </div>
+                      <div class="match-cov-icons">
+                        {m.bonds.slice(0, 4).map((b) => (
+                          <BondIcon bond={b} size={32} />
+                        ))}
+                      </div>
+                      <div class="match-right-status">
+                        <span class="match-round num">R{m.max || '—'}</span>
+                        <span class={'match-result ' + m.result}>{m.interrupted ? '中断' : resultText[m.result]}</span>
+                      </div>
+                      <div class="match-meta">
+                        <span>{[m.mode, m.difficulty, m.date.slice(11, 16)].filter(Boolean).join(' · ')}</span>
+                        {m.missing && (
+                          <span class="tag tag-warn" title={'没有录到 ' + roundSpans(m.missing)}>
+                            记录不全
+                          </span>
+                        )}
+                        {m.file && m.unavailable && !loading && <span class="tag tag-warn">待检查</span>}
+                        {examples && <span class="match-demo-mini">演示</span>}
+                        {!m.file && !examples && <span class="match-summary-only">仅概要</span>}
                       </div>
                     </button>
                   </>
@@ -677,10 +665,9 @@ export function Career(props: Props) {
                     review={barReview}
                     board={boardOpen}
                     dev={l.devMode}
-                    synced={!!cloud}
                     onReview={() => boardOpen && backToReview()}
                     onBoard={() => !boardOpen && file && void play(file)}
-                    guide={() => file && showGuide({ file })}
+                    guide={() => barFile && showGuide({ file: barFile })}
                   />
                 )}
               </div>

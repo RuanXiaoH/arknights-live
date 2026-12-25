@@ -23,6 +23,8 @@
   --accent-dim: rgba(255, 204, 0, 0.14);
   --accent-ink: #111111;
   --rhodes:     #0098dc;
+  /* 精锐干员与装备的底色，对局页和棋盘回放共用 */
+  --elite-bg:   linear-gradient(180deg, #4a3d1c, #2a2415);
 
   /* 语义色 */
   --win:     #4fd18b;

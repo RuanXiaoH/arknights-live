@@ -38,7 +38,14 @@ assert.equal(round.bonds[0].stack, 81);
 assert.equal(round.ms, 0);
 assert.equal(layerValue(round,'测试',false),81);
 assert.equal(layerValue(round,'测试',true),92);
-assert.equal(layerValue({...round,state:{phase:'prep'}},'测试',false),null);
+{
+  // 有层数就要画出来：没点亮、没打到开战都一样；没同步到盟约数据才是未知。
+  const at=(phase,covenants)=>roundsOf({meta:{modeId:'mode_single_19'},rounds:[{...round.source,preBattleState:{phase,board:[],bench:[],covenants},summary:{activeBonds:[],peakBonds:[]}}]})[0];
+  const dark={id:'dark',name:'未点亮',stack:true,active:false,count:0,stackCount:48,source:'server'};
+  for(const phase of ['battle','prep']) assert.equal(layerValue(at(phase,[dark]),'未点亮',false),48);
+  assert.equal(layerValue(at('battle',[dark]),'别的盟约',false),0);
+  assert.equal(layerValue(at('battle',[{...dark,stackCount:null,source:'lineup'}]),'未点亮',false),null);
+}
 console.log('PASS career preview isolation, incomplete matches, missing rounds, start vs peak and replay time');
 
 

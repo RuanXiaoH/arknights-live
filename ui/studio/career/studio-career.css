@@ -8,23 +8,13 @@
   .brand-mark {display:grid;place-items:center;background:var(--accent);color:#111;font-weight:900;}
   .brand-title {font-size:15px;}
   .brand-ver {font-size:11px;font-weight:600;color:var(--muted);letter-spacing:0.02em;line-height:1;margin-left:-4px;align-self:flex-end;padding-bottom:3px;font-variant-numeric:tabular-nums;}
-  .match-item {display:flex;width:100%;text-align:left;color:inherit;border-bottom:1px solid var(--line);}
+  .match-item {width:100%;text-align:left;color:inherit;border-bottom:1px solid var(--line);}
   .match-item.active {background:var(--surface-3);}
   .match-item:hover {background:var(--surface-2);}
   .skland-pill {cursor:pointer;padding-right:10px;}
   .gf-menu.quick {width:452px;max-height:calc(100vh - 120px);overflow:auto;padding:0;}
   .index-note {text-align:center;color:var(--muted);}
   .card-head .gf-select {width:auto;margin-left:auto;}
-  .finance-center {pointer-events:none;}
-  .demo-board {display:grid;grid-template-columns:repeat(4,1fr);gap:6px;justify-items:center;}
-  .rr-strip {grid-template-columns:repeat(var(--rounds),minmax(36px,1fr));overflow-x:auto;}
-  .rr-head button {margin-left:auto;}
-  .rr-body:has(.st-board-panel) {grid-template-columns:minmax(0,1.5fr) minmax(290px,1fr);}
-  .rd-group-title .lineup-view {margin-left:auto;}
-  .rd-group-title .lineup-view button {padding:2px 8px 4px;font-size:11px;}
-  .official-card .squad-cov-group {margin-top:10px;}
-  .st-board-panel {height:335px;flex:none;background:var(--sidebar);border-radius:2px;}
-  .st-board-panel .st-row {flex-wrap:wrap;}
   .topbar {padding-right:158px; -webkit-app-region:drag; user-select:none;}
   .topbar-left, .topbar-right { -webkit-app-region:no-drag; flex-shrink:0; }
   @media (max-width:1080px) {
@@ -60,41 +50,11 @@
   .companion .st-btn:hover:not(:disabled) {border-color:var(--accent);}
   .companion .st-btn.primary:hover:not(:disabled) {background:#ffe066;}
   .companion .st-btn:disabled {opacity:.55;}
-  .squad-equips .gi {border:1px solid var(--line-strong);}
-  .match-card-main>.gi,.match-bar>.gi {border:1px solid var(--line-strong);background:var(--surface-2);}
+  .match-strategy>.gi,.match-bar>.gi {border:1px solid var(--line-strong);background:var(--surface-2);}
   .gf-menu.quick .companion {flex:none;}
-  .rr-head {flex-wrap:wrap;}
-  .st-board-panel {box-sizing:content-box;}
   .main-panel {overflow-anchor:none;}
   .topbar {position:relative;}
-  .card-head .legend-inline {margin-right:auto;}
-  .rr-card {overflow:hidden;}
   .main-panel {container-type:inline-size;}
-  @container (max-width:830px) {
-    .rr-body,.finance-pair {grid-template-columns:1fr;gap:12px;}
-  }
-}
-
-@scope (.career) to (.st-replay) {
-  .squad-card .squad-sub-bar {flex-wrap:wrap; gap:14px;}
-  .squad-card .squad-unit {position:relative;}
-  .squad-card .dmg-group {color:var(--accent);font-size:10px;}
-  .squad-card .squad-dmg-dps {font-size:11px;color:var(--text-2);}
-  .rr-group .lineup-line small {color:var(--text-2);}
-  .rr-group .lineup-line .rr-key {font-size:11px;}
-  .rr-strip .round-chip {scroll-margin:6px;transition:none;}
-  .layer-mode button {white-space:nowrap;}
-  .rr-strip .round-chip:focus-visible {outline:1px solid var(--accent);}
-  #matchConfig {flex-direction:column;align-items:stretch;gap:0;}
-  .config-main {display:flex;align-items:center;gap:18px;}
-  .config-main .icon-chip-row {flex:1;min-width:0;}
-  .config-toggle {flex:none;margin-left:auto;white-space:nowrap;}
-  .ban-detail {margin-top:12px;padding-top:12px;border-top:1px solid var(--line);}
-  .ban-detail .bp-row {background:var(--surface-2);border-color:var(--line);border-left-color:var(--tier);border-radius:var(--radius);}
-  .ban-detail .bp-row.is-core {border-left-color:var(--accent);}
-  .ban-detail :is(.bp-full-bar,.bp-full-chip,.bp-phone,.bp-op-av,.bp-seg-toggle) {border-radius:var(--radius);}
-  .ban-detail .bp-sec-lbl {color:var(--text-2);}
-  @media(max-width:1180px){ .config-main {flex-direction:column;align-items:stretch;gap:6px;} }
 }
 
 /* 对局页：搜索栏与单局顶栏同高，合成一行，最左侧是列表的收起按钮；下方是对局列表和复盘或棋盘 */
@@ -119,8 +79,6 @@
   .mb-result b {font-size:22px;line-height:1;color:var(--mark);}
   .mb-result span {font-family:var(--num-font);font-size:15px;font-weight:700;color:var(--text-2);}
   .mb-title {margin:0;min-width:0;font-size:16px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
-  .mb-meta {flex:0 100 auto;display:flex;gap:6px;min-width:0;overflow:hidden;}
-  .mb-meta span {flex:none;padding:2px 7px;font-family:var(--num-font),var(--font-cn);font-size:11.5px;line-height:1.3;white-space:nowrap;color:var(--text-2);background:var(--surface-2);border:1px solid var(--line-strong);}
   .mb-end {flex:none;margin-left:auto;display:flex;align-items:center;gap:10px;}
   div.mb-end {align-self:stretch;}
   .play-error {flex:none;margin:8px 16px;}
@@ -154,13 +112,4 @@
   .account .st-input {min-width:0;flex:1;}
   .account button {white-space:nowrap;}
   .notice {position:absolute;z-index:40;bottom:18px;right:22px;display:flex;align-items:center;gap:10px;padding:12px 16px;background:var(--surface-2);border-left:3px solid var(--accent);box-shadow:0 6px 20px #0007;}
-  .official-card p {font-size:12px;color:var(--text-2);}
-  .official-card p {margin-top:10px;}
-  .finance-card small {display:block;margin-top:10px;}
-  @container (max-width:730px) {
-   .rr-body {grid-template-columns:1fr;}
-   .match-stats {grid-template-columns:repeat(3,minmax(0,1fr));}
-   .stat:nth-child(4) {border-left:0;}
-   .stat:nth-child(n + 4) {border-top:1px solid var(--line);}
-  }
 }

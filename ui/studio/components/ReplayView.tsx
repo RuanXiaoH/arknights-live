@@ -510,7 +510,8 @@ export function ReplayView(props: Props) {
                 </span>
               );
             })()}
-            {banPool && (
+            {/* 回放记录时，单局顶栏已有 Ban 位按钮 */}
+            {banPool && isLiveView && (
               <button
                 type="button"
                 class={`st-hud-ban-btn ${showBanStage ? 'active' : ''}`}
@@ -548,7 +549,7 @@ export function ReplayView(props: Props) {
           <button class="st-btn sm" onClick={onMark} title={listening && !isLiveView ? '为当前回放打点（F8 仍为实时对局打点）' : '打点保存（F8）'}>
             ⚑ 打点
           </button>
-          {devMode && (
+          {devMode && isLiveView && (
             <button class="st-btn cyan sm" onClick={onOpenReview}>
               攻略中心
             </button>
