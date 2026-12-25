@@ -1452,9 +1452,12 @@ export class LiveEngine {
     this.lastReadyReqAt = 0;
     this.lastReadyReqVal = null;
     this.bondSnapshot = null;
-    this.lastServerRoster = null;
-    this.attributor.reset();
-    this.state.covenantAttribution = null;
+    // 同一局重连不清空归因：重连前的来源仍然有效，下一张权威盟约表会接着上次的层数和阵容算差额。
+    if (!sameMatch) {
+      this.lastServerRoster = null;
+      this.attributor.reset();
+      this.state.covenantAttribution = null;
+    }
     this.state.predictedLayers = null;
     for (const p of parseChessPlayers(frame.data)) {
       this.playerProfiles.set(p.seat, {
